@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { actorLabel, countGaps, removeAt, replaceAt, sameMinutes, toOptional } from "./minutes.ts";
+import { actorLabel, countGaps, plural, removeAt, replaceAt, sameMinutes, toOptional } from "./minutes.ts";
 
 const minutes = {
   summary: "S",
@@ -42,4 +42,10 @@ test("names the people who saved a version", () => {
   assert.equal(actorLabel("assistant"), "The assistant");
   assert.equal(actorLabel("local-user"), "You");
   assert.equal(actorLabel("awa@example.org"), "awa@example.org");
+});
+
+test("counts read naturally in the singular and the plural", () => {
+  assert.equal(plural(1, "decision"), "1 decision");
+  assert.equal(plural(0, "action"), "0 actions");
+  assert.equal(plural(2, "gap"), "2 gaps");
 });
