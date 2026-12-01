@@ -2,6 +2,7 @@
 
 from typing import Annotated, Literal
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
@@ -100,6 +101,11 @@ async def start_capture(
     try:
         capture_id = await adapter.start(payload.meeting_url)
     except Exception as error:
+        # The kind of failure and the HTTP status only: no link, title or response body.
+        status = getattr(getattr(error, "response", None), "status_code", None)
+        structlog.get_logger().warning(
+            "capture_start_failed", error=type(error).__name__, upstream_status=status
+        )
         raise HTTPException(
             status_code=502, detail="Capture service could not start the bot."
         ) from error

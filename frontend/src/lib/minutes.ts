@@ -34,3 +34,8 @@ export function actorLabel(actor: string): string {
   if (actor === "local-user") return "You";
   return actor;
 }
+
+/** "1 decision", "2 decisions". */
+export function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
