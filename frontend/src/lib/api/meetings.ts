@@ -144,3 +144,23 @@ export function renameSpeaker(meetingId: string, from: string, to: string) {
     body: JSON.stringify({ from_name: from, to_name: to }),
   });
 }
+
+/** The transcript kept with a meeting: used for the date, length and voices shown with it. */
+export interface MeetingTranscript {
+  meeting: { title: string; started_at: string };
+  segments: { speaker: string; start: number; end: number; text: string }[];
+}
+
+/** `null` in the browser simulation, or while the final transcript is not stored yet. */
+export async function getTranscript(meetingId: string): Promise<MeetingTranscript | null> {
+  if (USE_MOCK_API) return null;
+  try {
+    return await apiFetch<MeetingTranscript>(
+      `/meetings/${encodeURIComponent(meetingId)}/transcript`,
+      { cache: "no-store" },
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}

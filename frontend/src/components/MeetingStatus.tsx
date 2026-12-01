@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { getCaptureStatus, retryGeneration, stopCapture } from "@/lib/api/captures";
+import { getBotName, getCaptureStatus, retryGeneration, stopCapture } from "@/lib/api/captures";
 import { ApiError, errorMessage } from "@/lib/api/client";
 import type { CaptureStatus, CaptureStatusResponse } from "@/lib/api/types";
+import { getTranscript } from "@/lib/api/meetings";
+import { meetingMeta } from "@/lib/minutes";
 import { MinutesPanel } from "./MinutesPanel";
 import { StatusBadge } from "./StatusBadge";
 import { TranscriptPanel } from "./TranscriptPanel";
@@ -23,6 +25,8 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
   const [minutesReload, setMinutesReload] = useState(0);
   // The capture stays "done" after validation: the page header follows the minutes then.
   const [validated, setValidated] = useState(false);
+  const [botName, setBotName] = useState<string | null>(null);
+  const [meta, setMeta] = useState("");
 
   const isFinal = missing || (status !== null && FINAL.includes(status));
   const meetingId = details?.meeting_id ?? captureId;
@@ -58,6 +62,27 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
       clearInterval(timer);
     };
   }, [captureId, isFinal]);
+
+  const waiting = status === "waiting_admission";
+  useEffect(() => {
+    if (!waiting) return;
+    getBotName().then(setBotName).catch(() => undefined);
+  }, [waiting]);
+
+  const finished = status === "processing" || status === "done";
+  useEffect(() => {
+    if (!finished) return;
+    let cancelled = false;
+    // Without it the minutes simply have no line under their title.
+    getTranscript(meetingId)
+      .then((transcript) => {
+        if (!cancelled && transcript) setMeta(meetingMeta(transcript));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [finished, meetingId]);
 
   async function onStop() {
     setStopping(true);
@@ -131,6 +156,13 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
         </p>
       )}
       {details?.phase && !validated && <p role="status" className="text-sm text-muted">{details.phase}</p>}
+      {waiting && !details?.simulated && (
+        <div role="status" className="rounded-xl border border-accent-line bg-accent-soft p-4 text-sm leading-relaxed text-accent-ink">
+          <strong>Admit the assistant in Google Meet.</strong> Stay in the call and accept
+          {botName ? <> “{botName}”</> : " the assistant"} when Meet asks. If nobody admits it, or
+          Meet refuses it, the capture fails after a few minutes and you can start a new one.
+        </div>
+      )}
       {details?.stop_requested && status !== "done" && status !== "failed" && (
         <p role="status" className="text-sm text-muted">Stop requested. Waiting for the final transcript and draft.</p>
       )}
@@ -155,7 +187,8 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
             meetingId={meetingId}
             ready={status === "processing" || status === "done"}
             title={title}
-            meta={`Capture ${captureId}`}
+            meta={meta}
+            simulated={details?.simulated ?? false}
             reloadKey={minutesReload}
             onValidatedChange={setValidated}
           />
