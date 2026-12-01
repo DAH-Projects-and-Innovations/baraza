@@ -70,5 +70,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A failed bot start is now logged with the kind of error and the upstream HTTP status (no link,
+  title or response body), so a `502` can be diagnosed.
 - Report an admitted Vexa bot as capturing even when its transcript is not available yet.
 - Reject blank bot display names.
