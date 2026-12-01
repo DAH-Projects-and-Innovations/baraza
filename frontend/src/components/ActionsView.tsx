@@ -96,7 +96,7 @@ export function ActionsView() {
             <ul className="card divide-y divide-line overflow-hidden rounded-[20px]">
               {actions.map((a, i) => (
                 <li key={i} className="flex items-start gap-3.5 px-5 py-4">
-                  <span aria-hidden="true" className="mt-0.5 h-5.5 w-5.5 flex-none rounded-[7px] border-[1.5px] border-faint" />
+                  <span aria-hidden="true" className="mt-2 h-2 w-2 flex-none rounded-full bg-brand" />
                   <span className="flex flex-col gap-2">
                     <span className="text-[15px] leading-snug">{a.text}</span>
                     <span className="flex flex-wrap gap-2">

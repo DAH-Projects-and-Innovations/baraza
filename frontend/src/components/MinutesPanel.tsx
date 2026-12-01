@@ -34,6 +34,7 @@ export function MinutesPanel({
   ready,
   title,
   meta,
+  simulated = false,
   reloadKey = 0,
   onValidatedChange,
 }: {
@@ -43,6 +44,8 @@ export function MinutesPanel({
   title: string;
   /** One line under the heading: date, duration, people. */
   meta: string;
+  /** A simulated capture must never be presented as a Google Meet transcript. */
+  simulated?: boolean;
   /** Changes when something outside the panel changed the minutes (a speaker was named). */
   reloadKey?: number;
   /** Tells the page whether the minutes are validated, so its header agrees. */
@@ -224,7 +227,7 @@ export function MinutesPanel({
         <div className="flex flex-wrap items-start gap-8">
           <article className="card flex min-w-0 flex-[3_1_480px] flex-col gap-8 p-6 shadow-[0_1px_2px_rgba(14,20,36,0.04)] sm:rounded-[28px] sm:p-12">
             <header className="flex flex-col gap-2.5">
-              <span className="text-sm text-muted">{meta}</span>
+              {meta && <span className="text-sm text-muted">{meta}</span>}
               <h3 className="font-serif text-[40px] leading-[1.1] font-medium tracking-[-0.015em] sm:text-5xl">{title}</h3>
               <span className="flex flex-wrap gap-2">
                 {validated ? (
@@ -362,7 +365,7 @@ export function MinutesPanel({
                         </>
                       ) : (
                         <div className="flex items-start gap-3.5">
-                          <span aria-hidden="true" className="mt-1.5 h-5.5 w-5.5 flex-none rounded-[7px] border-[1.5px] border-faint" />
+                          <span aria-hidden="true" className="mt-3 h-2 w-2 flex-none rounded-full bg-brand" />
                           <div className="flex flex-col gap-2">
                             <p className="font-serif text-[21px] leading-snug">{a.text}</p>
                             <span className="flex flex-wrap gap-2">
@@ -487,7 +490,9 @@ export function MinutesPanel({
             <div className="card flex flex-col gap-2.5 p-6">
               <span className="font-display text-lg font-bold">Source</span>
               <span className="text-sm leading-normal text-secondary">
-                Transcribed by the assistant from Google Meet.
+                {simulated
+                  ? "Fictional transcript from a simulated capture. No meeting was recorded."
+                  : "Transcribed by the assistant from Google Meet."}
               </span>
               <a href="#transcript-title" className="text-sm font-semibold text-brand">Read the full transcript</a>
             </div>

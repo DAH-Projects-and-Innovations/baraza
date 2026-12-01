@@ -70,6 +70,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Frontend design: shared styles are in CSS layers, so component colours apply again (pills, the
+  validated panel, empty fields to fill in, field errors, the single focus ring).
+- Frontend trust: a meeting shows its date, length and speakers instead of an internal id, a
+  simulated capture is no longer described as a Google Meet transcript, actions no longer look
+  like checkboxes, and the page says to admit the assistant while it waits.
 - A failed bot start is now logged with the kind of error and the upstream HTTP status (no link,
   title or response body), so a `502` can be diagnosed.
 - Report an admitted Vexa bot as capturing even when its transcript is not available yet.

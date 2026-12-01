@@ -108,7 +108,7 @@ export function MeetingLibrary() {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center gap-3">
-        <label className="flex min-h-12 flex-1 basis-80 items-center gap-2.5 rounded-[14px] border border-[#d7dbe8] bg-surface px-4">
+        <label className="flex min-h-12 flex-1 basis-80 items-center gap-2.5 rounded-[14px] border border-[#d7dbe8] bg-surface px-4 focus-within:border-brand focus-within:shadow-[0_0_0_4px_rgba(36,87,245,0.14)]">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5f667a" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
             <circle cx="11" cy="11" r="6.5" />
             <path d="M16 16l4 4" />

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { actorLabel, countGaps, plural, removeAt, replaceAt, sameMinutes, toOptional } from "./minutes.ts";
+import { actorLabel, countGaps, meetingMeta, plural, removeAt, replaceAt, sameMinutes, toOptional } from "./minutes.ts";
 
 const minutes = {
   summary: "S",
@@ -48,4 +48,17 @@ test("counts read naturally in the singular and the plural", () => {
   assert.equal(plural(1, "decision"), "1 decision");
   assert.equal(plural(0, "action"), "0 actions");
   assert.equal(plural(2, "gap"), "2 gaps");
+});
+
+test("the line under a title says the day, the length and the voices, never an id", () => {
+  const line = meetingMeta({
+    meeting: { started_at: "2026-12-01T10:00:00Z" },
+    segments: [
+      { speaker: "Awa", end: 8 },
+      { speaker: "Koffi", end: 95 },
+      { speaker: "Awa", end: 130 },
+    ],
+  });
+  assert.match(line, /1 Dec 2026 · 2 min · 2 speakers$/);
+  assert.match(meetingMeta({ meeting: { started_at: "2026-12-01T10:00:00Z" }, segments: [] }), /^Tue,? 1 Dec 2026$/);
 });

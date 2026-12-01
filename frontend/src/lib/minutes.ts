@@ -39,3 +39,25 @@ export function actorLabel(actor: string): string {
 export function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
+
+/** The line under a meeting's title: day, length and number of voices, from its transcript. */
+export function meetingMeta(transcript: {
+  meeting: { started_at: string };
+  segments: { speaker: string; end: number }[];
+}): string {
+  const day = new Date(transcript.meeting.started_at).toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+  const seconds = Math.max(0, ...transcript.segments.map((segment) => segment.end));
+  const speakers = new Set(transcript.segments.map((segment) => segment.speaker)).size;
+  return [
+    day,
+    seconds > 0 ? `${Math.max(1, Math.round(seconds / 60))} min` : null,
+    speakers > 0 ? plural(speakers, "speaker") : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
