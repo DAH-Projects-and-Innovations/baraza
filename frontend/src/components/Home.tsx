@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { plural } from "@/lib/minutes";
 import { useAuth } from "./AuthProvider";
 import { WaveIcon } from "./layout/Logo";
 import { EmptyMeetings, LoadError, useMeetings } from "./MeetingList";
@@ -92,9 +93,9 @@ export function Home() {
                 <h2 id="rev" className="font-serif text-[30px] leading-tight font-medium">{review.title}</h2>
                 {review.counts && (
                   <span className="text-[15px] leading-normal text-secondary">
-                    {review.counts.decisions} decisions and {review.counts.actions} actions drafted.
+                    {plural(review.counts.decisions, "decision")} and {plural(review.counts.actions, "action")} drafted.
                     {review.counts.actions_without_owner + review.counts.actions_without_deadline > 0 &&
-                      ` ${review.counts.actions_without_owner + review.counts.actions_without_deadline} gaps to fill in.`}
+                      ` ${plural(review.counts.actions_without_owner + review.counts.actions_without_deadline, "gap")} to fill in.`}
                   </span>
                 )}
               </div>

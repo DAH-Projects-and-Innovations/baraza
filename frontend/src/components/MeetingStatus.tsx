@@ -21,6 +21,8 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
   const [missing, setMissing] = useState(false);
   // Bumped when a speaker is named: the minutes then pick up the new owners.
   const [minutesReload, setMinutesReload] = useState(0);
+  // The capture stays "done" after validation: the page header follows the minutes then.
+  const [validated, setValidated] = useState(false);
 
   const isFinal = missing || (status !== null && FINAL.includes(status));
   const meetingId = details?.meeting_id ?? captureId;
@@ -108,7 +110,11 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
           Meetings
         </Link>
         <div className="flex items-center gap-3">
-          <StatusBadge status={status} />
+          {validated ? (
+            <span role="status" className="rounded-full bg-brand-soft px-3 py-1 text-[13px] font-semibold text-brand-ink">Validated</span>
+          ) : (
+            <StatusBadge status={status} />
+          )}
           {canStop && (
             <button type="button" onClick={onStop} disabled={stopping} className="btn btn-secondary min-h-10 border-accent px-4 text-sm text-accent-ink">
               {stopping ? "Stopping…" : "Stop capture"}
@@ -124,7 +130,7 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
           Simulated capture: no bot joins Meet. The transcript is fictional.
         </p>
       )}
-      {details?.phase && <p role="status" className="text-sm text-muted">{details.phase}</p>}
+      {details?.phase && !validated && <p role="status" className="text-sm text-muted">{details.phase}</p>}
       {details?.stop_requested && status !== "done" && status !== "failed" && (
         <p role="status" className="text-sm text-muted">Stop requested. Waiting for the final transcript and draft.</p>
       )}
@@ -151,6 +157,7 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
             title={title}
             meta={`Capture ${captureId}`}
             reloadKey={minutesReload}
+            onValidatedChange={setValidated}
           />
           <TranscriptPanel
             meetingId={meetingId}

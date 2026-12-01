@@ -83,14 +83,15 @@ export function MeetingLibrary() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
 
-  const drafts = useMemo(() => (meetings ?? []).filter((m) => m.minutes_status !== "validated").length, [meetings]);
+  // A meeting still running or failed has no minutes yet: it is not a draft.
+  const drafts = useMemo(() => (meetings ?? []).filter((m) => m.minutes_status === "draft").length, [meetings]);
 
   const shown = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const now = new Date();
     return (meetings ?? []).filter((m) => {
       if (needle && !m.title.toLowerCase().includes(needle)) return false;
-      if (filter === "drafts") return m.minutes_status !== "validated";
+      if (filter === "drafts") return m.minutes_status === "draft";
       if (filter === "validated") return m.minutes_status === "validated";
       if (filter === "month") {
         const started = new Date(m.started_at);

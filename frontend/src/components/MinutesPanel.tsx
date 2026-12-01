@@ -12,7 +12,7 @@ import {
 } from "@/lib/api/meetings";
 import type { Correction, Minutes, RevisionSummary, SourceRef } from "@/lib/api/types";
 import { exportFileName, minutesToMarkdown } from "@/lib/export";
-import { actorLabel, countGaps, removeAt, replaceAt, sameMinutes, toOptional } from "@/lib/minutes";
+import { actorLabel, countGaps, removeAt, replaceAt, sameMinutes, toOptional, plural } from "@/lib/minutes";
 
 const NOT_SPECIFIED = "Not specified";
 const POLL_INTERVAL_MS = 3000;
@@ -35,6 +35,7 @@ export function MinutesPanel({
   title,
   meta,
   reloadKey = 0,
+  onValidatedChange,
 }: {
   meetingId: string;
   ready: boolean;
@@ -44,6 +45,8 @@ export function MinutesPanel({
   meta: string;
   /** Changes when something outside the panel changed the minutes (a speaker was named). */
   reloadKey?: number;
+  /** Tells the page whether the minutes are validated, so its header agrees. */
+  onValidatedChange?: (validated: boolean) => void;
 }) {
   const [doc, setDoc] = useState<MinutesDoc | null>(null);
   const [draft, setDraft] = useState<Minutes | null>(null);
@@ -176,10 +179,14 @@ export function MinutesPanel({
     }
   }
 
+  const validated = doc?.state.status === "validated";
+  useEffect(() => {
+    onValidatedChange?.(validated);
+  }, [validated, onValidatedChange]);
+
   if (!ready) return null;
 
   const state = doc?.state;
-  const validated = state?.status === "validated";
   const editable = REVIEW_AVAILABLE && !!state && !validated;
   const dirty = !!doc && !!draft && !sameMinutes(draft, doc.minutes);
   const shown = draft ?? doc?.minutes ?? null;
@@ -422,7 +429,7 @@ export function MinutesPanel({
                   <div className="flex flex-col gap-3.5" role="group" aria-label="Confirm the validation">
                     <h3 className="font-display text-lg font-bold">Validate these minutes?</h3>
                     <ul className="flex flex-col gap-1 text-sm text-secondary">
-                      <li>{doc!.minutes.decisions.length} decisions · {doc!.minutes.actions.length} actions</li>
+                      <li>{plural(doc!.minutes.decisions.length, "decision")} · {plural(doc!.minutes.actions.length, "action")}</li>
                       {gaps.ownerMissing > 0 && <li>{gaps.ownerMissing} without an owner: they stay “{NOT_SPECIFIED}”.</li>}
                       {gaps.dueMissing > 0 && <li>{gaps.dueMissing} without a deadline: they stay “{NOT_SPECIFIED}”.</li>}
                     </ul>
