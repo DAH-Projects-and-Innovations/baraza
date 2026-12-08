@@ -18,9 +18,11 @@ class VexaCaptureService:
         self.captures = captures
         self.segments = segments
 
-    async def start(self, meeting_id: str, meeting_url: str) -> str:
+    async def start(
+        self, meeting_id: str, meeting_url: str, *, created_by: str | None = None
+    ) -> str:
         # Duplicate meeting ids are refused before any external spawn.
-        await self.captures.create(meeting_id)
+        await self.captures.create(meeting_id, created_by=created_by)
         try:
             capture_id = await self.adapter.start(meeting_url)
             await self.captures.attach(meeting_id, self.adapter.handle(capture_id))
@@ -56,9 +58,11 @@ class VexaCaptureService:
         if status == CaptureStatus.CAPTURING:
             # Transcript availability can lag behind admission. Expose capture immediately,
             # even when the following transcript request fails and is retried next sweep.
-            await self.captures.transition(
+            joined = await self.captures.transition(
                 capture.meeting_id, MeetingStatus.CAPTURING, if_changed=True
             )
+            if joined:
+                await self.adapter.announce_join(capture_id)
         payload = await self.adapter.transcript_payload(capture_id)
         # State may advance between the two GETs; only completed means the final flush is ready.
         if payload.status == "failed":

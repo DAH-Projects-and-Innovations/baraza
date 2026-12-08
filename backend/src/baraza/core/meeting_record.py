@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime
 from typing import Literal
+from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
@@ -19,6 +20,16 @@ class MinutesRevision(BaseModel):
     saved_at: datetime
     status: Literal["draft", "validated"]
     content: Minutes
+
+
+class GenerationJob(BaseModel):
+    id: str = Field(default_factory=lambda: uuid4().hex)
+    type: Literal["generate_minutes"] = "generate_minutes"
+    status: Literal["queued", "running", "completed", "failed"] = "queued"
+    attempts: int = 0
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    last_error: str | None = None
 
 
 class Meeting(BaseModel):
@@ -47,4 +58,19 @@ class Meeting(BaseModel):
     simulated: bool = False
     # Who started the meeting (their email when signed in): the person notified about the draft.
     created_by: str | None = None
+    participant_emails: list[str] = Field(default_factory=list)
     stop_requested: bool = False
+    generation_job: GenerationJob | None = None
+
+    def queue_generation(self) -> None:
+        self.status = CaptureStatus.PROCESSING
+        self.error = None
+        self.generation_job = GenerationJob()
+
+    def generation_queue_failed(self, message: str, *, keep_draft: bool = False) -> None:
+        self.status = CaptureStatus.DONE if keep_draft else CaptureStatus.FAILED
+        self.error = message
+        if self.generation_job is not None:
+            self.generation_job.status = "failed"
+            self.generation_job.last_error = message
+            self.generation_job.updated_at = datetime.now(UTC)

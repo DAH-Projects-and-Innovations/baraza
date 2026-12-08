@@ -201,8 +201,10 @@ Nom par défaut : **Baraza – note taker (transcribing)**, configurable avec
 Le bot rejoint la réunion en tant que participant visible ; la vérification visuelle finale
 nécessite une réunion réelle.
 
-La version épinglée **n'implémente pas l'envoi de chat** (`POST /bots/.../chat`) dans son cœur
-open source. Aucune requête fictive de notice n'est envoyée.
+Vexa Lite, la version épinglée, ne prend pas en charge l'envoi dans le chat. Avec une instance
+compatible avec `POST /bots/{platform}/{native_meeting_id}/chat`, activez
+`BARAZA_VEXA_CHAT_NOTICE_ENABLED=true` pour que Baraza tente d'envoyer la notice à l'admission.
+Une erreur du service de chat laisse la capture se poursuivre.
 Le formulaire de lancement affiche le nom que le bot montrera (`GET /captures/bot`) et rappelle
 d'informer les participants, faute de message dans le chat.
 L'organisateur doit informer les participants avant la capture (dépendance #106), par exemple :

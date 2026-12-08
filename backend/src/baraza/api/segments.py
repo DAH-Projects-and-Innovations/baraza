@@ -7,7 +7,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field
 
 from baraza.api.dependencies import get_engine, get_meeting_store
+from baraza.api.meeting_access import meeting_access
 from baraza.core.ingestion import IngestResult, SegmentStore, ingest_segments
+from baraza.core.meeting_access import Permission
 from baraza.core.segments import TranscriptSegment
 from baraza.storage.sql import SqlMeetingStore, SqlSegmentStore
 
@@ -24,7 +26,7 @@ def get_segment_store() -> SegmentStore:
 StoreDep = Annotated[SegmentStore, Depends(get_segment_store)]
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(meeting_access(Permission.EDIT, "either"))])
 async def post_segments(
     meeting_id: str,
     segments: Annotated[list[dict[str, Any]], Field(max_length=MAX_BATCH)],
@@ -40,6 +42,6 @@ async def post_segments(
     return await ingest_segments(store, meeting_id, segments)
 
 
-@router.get("")
+@router.get("", dependencies=[Depends(meeting_access(Permission.READ, "either"))])
 async def get_segments(meeting_id: str, store: StoreDep) -> list[TranscriptSegment]:
     return await store.list(meeting_id)

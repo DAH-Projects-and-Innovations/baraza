@@ -19,6 +19,7 @@ class MeetingRow(Base):
     version: Mapped[int] = mapped_column(Integer, default=0)
     transitions: Mapped[list[dict[str, object]]] = mapped_column(JSON)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[str | None] = mapped_column(String(320))
 
 
 class CaptureRow(Base):
@@ -49,7 +50,7 @@ class SqlCaptureStore:
         self._engine = engine
         self._sessions = async_sessionmaker(engine, expire_on_commit=False)
 
-    async def create(self, meeting_id: str) -> None:
+    async def create(self, meeting_id: str, *, created_by: str | None = None) -> None:
         initial = Transition(from_status=None, to_status=MeetingStatus.PENDING)
         async with self._sessions() as session, session.begin():
             session.add(
@@ -59,6 +60,7 @@ class SqlCaptureStore:
                     version=0,
                     transitions=[initial.model_dump(mode="json")],
                     updated_at=initial.at,
+                    created_by=created_by,
                 )
             )
 
@@ -104,13 +106,14 @@ class SqlCaptureStore:
         *,
         finish_capture: bool = False,
         if_changed: bool = False,
-    ) -> None:
+    ) -> bool:
         async with self._sessions() as session, session.begin():
             row = await session.get(MeetingRow, meeting_id)
             if row is None:
                 raise ValueError("Unknown meeting id")
             source = MeetingStatus(row.status)
-            if source != target or not if_changed:
+            changed = source != target or not if_changed
+            if changed:
                 check_transition(source, target)
                 change = Transition(from_status=source, to_status=target, at=datetime.now(UTC))
                 statement = (
@@ -137,3 +140,4 @@ class SqlCaptureStore:
                     )
                     .values(finished=True)
                 )
+            return changed

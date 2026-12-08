@@ -114,6 +114,11 @@ class VexaClient:
         response = await self._request("GET", f"meetings/{quote(bot_id, safe='')}")
         return BotResponse.model_validate(response.json())
 
+    async def send_chat(self, platform: Platform, native_id: str, text: str) -> None:
+        await self._request(
+            "POST", f"bots/{platform}/{quote(native_id, safe='')}/chat", json={"text": text}
+        )
+
     async def get_transcript(self, bot_id: str) -> TranscriptResponse:
         # By record id, so reusing a Meet link cannot retrieve a different occurrence.
         response = await self._request("GET", f"transcripts/by-id/{quote(bot_id, safe='')}")

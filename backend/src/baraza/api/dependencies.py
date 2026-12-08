@@ -1,10 +1,11 @@
 """Replaceable integration ports for capture, persistence and job submission."""
 
 from functools import lru_cache
-from typing import Annotated
+from typing import Annotated, Any
 
-from arq.connections import RedisSettings, create_pool
-from fastapi import Depends
+from arq.connections import ArqRedis
+from fastapi import Depends, Request
+from redis.asyncio import ConnectionPool
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from baraza.adapters.base import CaptureAdapter
@@ -47,21 +48,42 @@ async def close_capture_adapter() -> None:
 
 
 class GenerationQueue:
+    def __init__(self, pool: ArqRedis | None = None, store: SqlMeetingStore | None = None) -> None:
+        self.pool = pool
+        self.store = store
+
     async def enqueue(self, meeting_id: str) -> None:
-        pool = await create_pool(RedisSettings.from_dsn(get_settings().redis_url))
-        try:
-            # One active generation job per meeting, including repeated stop requests.
-            await pool.enqueue_job(
-                "generate_minutes_task",
-                meeting_id,
-                _job_id=f"minutes:{meeting_id}",
-            )
-        finally:
-            await pool.aclose()
+        assert self.pool is not None and self.store is not None
+        meeting = await self.store.get(meeting_id)
+        if meeting is not None and meeting.generation_job is not None:
+            await enqueue_generation(self.pool, meeting_id, meeting.generation_job.id)
 
 
-def get_generation_queue() -> GenerationQueue:
-    return GenerationQueue()
+def new_job_pool() -> ArqRedis:
+    pool = ConnectionPool.from_url(
+        get_settings().redis_url, socket_connect_timeout=2, socket_timeout=2
+    )
+    return ArqRedis(connection_pool=pool)
+
+
+async def enqueue(pool: ArqRedis, job_name: str, job_id: str, **kwargs: Any) -> None:
+    await pool.enqueue_job(job_name, _job_id=job_id, **kwargs)
+
+
+async def enqueue_generation(pool: ArqRedis, meeting_id: str, generation_id: str) -> None:
+    await enqueue(
+        pool,
+        "generate_minutes_task",
+        f"minutes:{meeting_id}:{generation_id}",
+        meeting_id=meeting_id,
+        generation_id=generation_id,
+    )
+
+
+def get_generation_queue(
+    request: Request, store: Annotated[SqlMeetingStore, Depends(get_meeting_store)]
+) -> GenerationQueue:
+    return GenerationQueue(getattr(request.app.state, "job_pool", None), store)
 
 
 def get_actor(user: Annotated[CurrentUser, Depends(require_user)]) -> str:

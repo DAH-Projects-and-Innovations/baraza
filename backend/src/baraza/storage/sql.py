@@ -1,9 +1,22 @@
 """SQLAlchemy storage for transcript segments (PostgreSQL in production)."""
 
-from sqlalchemy import Boolean, Float, String, Text, delete, select, update
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Float,
+    String,
+    Text,
+    cast,
+    delete,
+    insert,
+    select,
+    type_coerce,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column
 
+from baraza.adapters.base import CaptureStatus
 from baraza.core.meeting_record import Meeting
 from baraza.core.segments import TranscriptSegment
 from baraza.db.base import Base
@@ -93,15 +106,55 @@ class SqlMeetingStore:
             rows = (await session.scalars(select(MeetingRecordRow))).all()
         return [Meeting.model_validate_json(row.payload) for row in rows]
 
-    async def replace_if_unchanged(self, meeting: Meeting, previous: str) -> bool:
+    async def list_in_progress(
+        self, *statuses: CaptureStatus, adapter: str | None = None
+    ) -> list[Meeting]:
+        raw = MeetingRecordRow.payload
+        payload = (
+            type_coerce(raw, JSON) if self._engine.dialect.name == "sqlite" else cast(raw, JSON)
+        )
+        statement = select(raw).where(payload["status"].as_string().in_(statuses))
+        if adapter is not None:
+            statement = statement.where(payload["adapter"].as_string() == adapter)
+        async with self._sessions() as session:
+            return [
+                Meeting.model_validate_json(value) for value in await session.scalars(statement)
+            ]
+
+    async def replace_if_unchanged(
+        self,
+        meeting: Meeting,
+        previous: str,
+        *,
+        final_segments: list[TranscriptSegment] | None = None,
+    ) -> bool:
         """Claim a transition without overwriting a concurrent stop or worker result."""
         async with self._engine.begin() as connection:
+            payload = await connection.scalar(
+                select(MeetingRecordRow.payload).where(
+                    MeetingRecordRow.capture_id == meeting.capture_id
+                )
+            )
+            if (
+                payload is None
+                or Meeting.model_validate_json(payload).model_dump_json() != previous
+            ):
+                return False
             result = await connection.execute(
                 update(MeetingRecordRow)
                 .where(
                     MeetingRecordRow.capture_id == meeting.capture_id,
-                    MeetingRecordRow.payload == previous,
+                    MeetingRecordRow.payload == payload,
                 )
                 .values(payload=meeting.model_dump_json())
             )
-            return result.rowcount == 1
+            if result.rowcount != 1:
+                return False
+            if final_segments is not None:
+                await connection.execute(
+                    delete(SegmentRow).where(SegmentRow.meeting_id == meeting.capture_id)
+                )
+                await connection.execute(
+                    insert(SegmentRow), [segment.model_dump() for segment in final_segments]
+                )
+            return True

@@ -10,10 +10,12 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 
 from baraza.adapters.base import CaptureStatus
 from baraza.api import auth as auth_api
 from baraza.api.dependencies import get_meeting_store
+from baraza.api.segments import get_segment_store
 from baraza.cli import create_user, deactivate_user, reset_password
 from baraza.config import Settings, get_settings
 from baraza.core.auth import (
@@ -33,8 +35,8 @@ from baraza.core.transcript import Transcript
 from baraza.db.migrations import upgrade_database
 from baraza.db.session import Database
 from baraza.main import create_app
-from baraza.storage.auth import SessionRow
-from baraza.storage.sql import SqlMeetingStore
+from baraza.storage.auth import PasswordResetRow, SessionRow, UserRole, UserRow
+from baraza.storage.sql import SqlMeetingStore, SqlSegmentStore
 
 EMAIL = "awa@association-demo.org"
 PASSWORD = "a long passphrase here"
@@ -54,7 +56,7 @@ def sign_in_switched_on(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 def database(tmp_path: Path) -> Iterator[Database]:
     db = Database(f"sqlite+aiosqlite:///{tmp_path / 'auth.db'}")
     asyncio.run(upgrade_database(db.engine))
-    asyncio.run(create_user(db, EMAIL, "Awa Example", PASSWORD))
+    asyncio.run(create_user(db, EMAIL, "Awa Example", PASSWORD, UserRole.EDITOR))
     yield db
     asyncio.run(db.dispose())
 
@@ -64,12 +66,39 @@ def client(database: Database) -> Iterator[TestClient]:
     app = create_app()
     store = SqlMeetingStore(database.engine)
     app.dependency_overrides[get_meeting_store] = lambda: store
+    app.dependency_overrides[get_segment_store] = lambda: SqlSegmentStore(database.engine)
     with patch("baraza.main.Database", return_value=database), TestClient(app) as test_client:
         yield test_client
 
 
 def login(client: TestClient, password: str = PASSWORD, email: str = EMAIL):
     return client.post("/auth/login", json={"email": email, "password": password})
+
+
+async def test_database_rejects_email_case_variant(database: Database) -> None:
+    async with database.sessions() as session:
+        session.add(
+            UserRow(
+                id="another-user",
+                email=EMAIL.upper(),
+                name="Another user",
+                password_hash="unused",
+                created_at=datetime.now(UTC),
+            )
+        )
+        with pytest.raises(IntegrityError):
+            await session.flush()
+
+
+async def test_create_user_persists_role_and_normalized_email(database: Database) -> None:
+    user_id = await create_user(database, "EDITOR@example.org", "Editor", PASSWORD, UserRole.EDITOR)
+    async with database.sessions() as session:
+        user = await session.get(UserRow, user_id)
+        assert user is not None
+        assert user.email == "editor@example.org"
+        assert user.role is UserRole.EDITOR
+        assert user.auth_provider == "local"
+        assert user.updated_at is not None
 
 
 # --- protected routes ---------------------------------------------------------------------
@@ -281,6 +310,7 @@ def test_the_revision_history_names_the_person(
     meeting = Meeting(
         capture_id="m1",
         title="Pilot committee",
+        created_by=EMAIL,
         meeting_url="https://meet.google.com/abc-defg-hij",
         adapter="fake",
         participants_informed=True,
@@ -304,6 +334,93 @@ def test_the_revision_history_names_the_person(
     assert [(r["version"], r["saved_by"]) for r in revisions] == [(1, "assistant"), (2, EMAIL)]
     validated = client.post("/meetings/m1/minutes/validate", headers={"If-Match": '"2"'})
     assert validated.json()["validated_by"] == EMAIL
+
+
+def test_hidden_meetings_are_absent_from_history_and_direct_routes(
+    client: TestClient, database: Database
+) -> None:
+    store = SqlMeetingStore(database.engine)
+    asyncio.run(
+        store.save(
+            Meeting(
+                capture_id="private",
+                title="Private meeting",
+                meeting_url="https://meet.google.com/abc-defg-hij",
+                adapter="fake",
+                participants_informed=True,
+            )
+        )
+    )
+    assert login(client).status_code == 200
+    assert client.get("/meetings").json()["total"] == 0
+    for path in (
+        "/meetings/private/minutes",
+        "/meetings/private/segments",
+        "/meetings/private/transcript",
+        "/captures/private",
+    ):
+        assert client.get(path).status_code == 404
+
+
+def test_explicit_share_changes_visibility_and_preserves_reader_role(
+    client: TestClient, database: Database
+) -> None:
+    reader_email = "reader@example.org"
+    reader_id = asyncio.run(create_user(database, reader_email, "Reader", PASSWORD))
+    store = SqlMeetingStore(database.engine)
+    asyncio.run(
+        store.save(
+            Meeting(
+                capture_id="shared",
+                title="Shared meeting",
+                meeting_url="https://meet.google.com/abc-defg-hij",
+                adapter="fake",
+                participants_informed=True,
+                created_by=EMAIL,
+            )
+        )
+    )
+    assert login(client, email=reader_email).status_code == 200
+    assert client.get("/meetings/shared/segments").status_code == 404
+    assert login(client).status_code == 200
+    share = client.put(f"/meetings/shared/access/{reader_id}", json={"permission": "edit"})
+    assert share.status_code == 204
+    assert login(client, email=reader_email).status_code == 200
+    assert client.get("/meetings").json()["items"][0]["title"] == "Shared meeting"
+    assert client.get("/meetings/shared/segments").status_code == 200
+    assert client.post("/meetings/shared/retry").status_code == 403
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_email_reset_is_single_use_and_revokes_sessions(client, database, monkeypatch, expired):
+    monkeypatch.setenv("BARAZA_SMTP_HOST", "smtp.example.org")
+    get_settings.cache_clear()
+    assert login(client).status_code == 200
+    with patch("baraza.core.password_reset.send_smtp") as send:
+        found = client.post("/auth/password-reset", json={"email": EMAIL})
+        missing = client.post("/auth/password-reset", json={"email": "unknown@example.org"})
+        assert found.status_code == missing.status_code == 202
+        assert found.json() == missing.json()
+        assert send.call_count == 1
+        token = send.call_args.args[1].get_content().split("#token=")[1].strip()
+    if expired:
+
+        async def expire():
+            async with database.sessions() as session, session.begin():
+                await session.execute(
+                    update(PasswordResetRow).values(
+                        expires_at=datetime.now(UTC) - timedelta(days=1)
+                    )
+                )
+
+        asyncio.run(expire())
+    payload = {"token": token, "new_password": "a new password after reset"}
+    first = client.post("/auth/password-reset/confirm", json=payload)
+    assert first.status_code == (400 if expired else 204)
+    if not expired:
+        assert client.get("/auth/me").status_code == 401
+        assert login(client, password=payload["new_password"]).status_code == 200
+    assert client.post("/auth/password-reset/confirm", json=payload).status_code == 400
 
 
 # --- units --------------------------------------------------------------------------------
