@@ -3,6 +3,9 @@
 import re
 from urllib.parse import urlparse
 
+import httpx
+import structlog
+
 from baraza.adapters.base import AdapterCapabilities, CaptureAdapter, CaptureStatus
 from baraza.config import Settings
 from baraza.core.segments import TranscriptSegment, segments_to_transcript
@@ -144,7 +147,21 @@ class VexaAdapter(CaptureAdapter):
         self.handle(capture_id)
         bot = await self.client.get_bot(capture_id)
         self.verify(capture_id, bot)
+        self.restore(bot)
         return STATUS_MAP[bot.status]
+
+    async def announce_join(self, capture_id: str) -> None:
+        bot = self.handle(capture_id)
+        if not self.settings.vexa_chat_notice_enabled or bot.status != "active":
+            return
+        try:
+            await self.client.send_chat(
+                bot.platform,
+                bot.native_meeting_id,
+                "Baraza is transcribing this meeting to prepare the meeting minutes.",
+            )
+        except httpx.HTTPError:
+            structlog.get_logger().warning("vexa_participant_notice_unavailable")
 
     async def transcript_payload(self, capture_id: str) -> TranscriptResponse:
         self.handle(capture_id)

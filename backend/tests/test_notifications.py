@@ -116,6 +116,39 @@ def test_the_worker_notifies_the_person_who_started_the_meeting(flow: Flow) -> N
     assert sent == [("ready", "Fictional sprint review", "local-user")]
 
 
+def test_generation_logs_are_json_without_transcript_content(flow: Flow, capsys) -> None:  # noqa: F811
+    import json
+
+    import structlog
+
+    from baraza.logging import configure_logging
+
+    client, store, _ = flow
+    capture_id = start(client)
+    client.post(f"/captures/{capture_id}/stop")
+    meeting = asyncio.run(store.get(capture_id))
+    assert meeting is not None and meeting.transcript is not None
+    private_text = meeting.transcript.segments[0].text
+    original_config = structlog.get_config()
+    try:
+        configure_logging(Settings(env="production", auth_enabled=True))
+        capsys.readouterr()
+
+        class LoggingModel(FakeLLMClient):
+            async def complete_json(self, system, user, *, schema=None):
+                structlog.get_logger().info(
+                    "generation_call", transcript={"text": private_text}, prompt=user
+                )
+                return await super().complete_json(system, user, schema=schema)
+
+        run_worker(store, capture_id, LoggingModel(FIRST), [])
+        logs = capsys.readouterr().err
+        assert private_text not in logs
+        assert json.loads(logs)["transcript"] == "[redacted]"
+    finally:
+        structlog.configure(**original_config)
+
+
 def test_a_failed_generation_sends_the_error_email(flow: Flow) -> None:  # noqa: F811
     client, store, _ = flow
     capture_id = start(client)

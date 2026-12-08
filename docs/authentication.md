@@ -1,7 +1,13 @@
 # Authentication
 
-Baraza needs a signed in person for everything except `GET /health` and the sign in routes.
-This is the first step: accounts created by an administrator, one workspace, no roles.
+Baraza requires sign-in outside `/health`, `/ready` and the public authentication routes.
+Administrators can access every meeting. Editors can change meetings they organize or receive
+with edit access. Readers may view meetings they organize, attend or receive through a share.
+Meetings without a known organizer stay accessible to administrators unless a share grants access.
+
+Existing accounts receive the reader role during migration. Assign roles with
+`python -m baraza.cli set-role --email person@example.org --role editor`, or pass `--role`
+when creating a user.
 
 ## How it works
 
@@ -69,3 +75,11 @@ the tables (`0004_users_and_sessions`) runs with the other migrations when the s
 - **No audit of who read what** (#91).
 - Revisions and validation record the person's email.
 - The throttle is per process, and the client address is the proxy's when behind one.
+## Password reset by email
+
+With SMTP enabled, `POST /auth/password-reset` accepts `{"email":"person@example.org"}`
+and returns the same 202 response for every address. The email links to
+`BARAZA_PUBLIC_URL/reset-password#token=…`. The frontend reset page can read the fragment and
+send `{"token":"…","new_password":"…"}` to `POST /auth/password-reset/confirm`.
+The API returns 204 on success. Links expire after 30 minutes, can be used once, and a successful
+reset signs the user out on every device.

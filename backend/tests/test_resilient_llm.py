@@ -170,11 +170,11 @@ async def test_prompts_and_responses_never_logged_by_default(caplog):
 
 
 @pytest.mark.asyncio
-async def test_debug_flag_enables_content_logging(caplog):
+async def test_legacy_debug_flag_does_not_allow_private_content_in_logs(caplog):
     caplog.set_level(logging.DEBUG)
     client, _ = make_client(lambda r: httpx.Response(200, json=OK), debug_log_content=True)
     await client.complete(MSGS)
-    assert "SECRET-PROMPT" in caplog.text
+    assert "SECRET-PROMPT" not in caplog.text and "bonjour" not in caplog.text
 
 
 # ---------------- #82 : choix du format de sortie ----------------

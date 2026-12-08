@@ -4,16 +4,29 @@ from functools import lru_cache
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_prefix="BARAZA_", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_prefix="BARAZA_", extra="ignore", hide_input_in_errors=True
+    )
 
     env: str = "development"
     log_level: str = "INFO"
+    secret_key: SecretStr = SecretStr("")
+
+    @field_validator("env")
+    @classmethod
+    def normalize_environment(cls, value: str) -> str:
+        return value.strip().lower()
 
     database_url: str = "postgresql+asyncpg://baraza:baraza@localhost:5432/baraza"
     redis_url: str = "redis://localhost:6379/0"
+    readiness_check_llm: bool = False
+    worker_concurrency: int = Field(default=4, ge=1)
+    llm_concurrency: int = Field(default=1, ge=1)
+    job_stale_after_s: int = Field(default=120, ge=1)
     # Real capture is supplied through CaptureAdapter. Fake capture is opt-in for the demo.
     capture_mode: str = "disabled"
     cors_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
@@ -74,7 +87,7 @@ class Settings(BaseSettings):
     llm_max_retries: int = Field(default=3, ge=0, le=10)
     # auto | json_schema | json_object | none
     llm_structured_output: str = "auto"
-    # Logs prompts and model answers: local debugging only, never in production.
+    # Compatibility with existing environments. Prompt and response logging is disabled.
     llm_debug_log_content: bool = False
     # True when the gateway routes to an external provider: shown to administrators.
     llm_is_external: bool = False
@@ -89,6 +102,7 @@ class Settings(BaseSettings):
     )
     vexa_timeout_seconds: float = Field(default=15, gt=0, le=120)
     vexa_retries: int = Field(default=2, ge=0, le=5)
+    vexa_chat_notice_enabled: bool = False
 
     @field_validator("vexa_bot_name")
     @classmethod
@@ -101,6 +115,36 @@ class Settings(BaseSettings):
     # Retention period for transcripts and minutes, in days (0 = unlimited).
     retention_days: int = 0
     delete_audio_after_transcription: bool = True
+
+    def validate_startup(self) -> None:
+        if self.env != "production":
+            return
+        credentials = {
+            "BARAZA_SECRET_KEY": (self.secret_key.get_secret_value(), 32),
+            "BARAZA_DATABASE_URL": (make_url(self.database_url).password, 12),
+            "BARAZA_LLM_API_KEY": (self.llm_api_key, 12),
+        }
+        redis_password = make_url(self.redis_url).password
+        if redis_password is not None:
+            credentials["BARAZA_REDIS_URL"] = (redis_password, 12)
+        if self.vexa_enabled or self.capture_mode == "vexa":
+            credentials["BARAZA_VEXA_API_KEY"] = (self.vexa_api_key.get_secret_value(), 12)
+        if self.smtp_host and self.smtp_user:
+            credentials["BARAZA_SMTP_PASSWORD"] = (self.smtp_password.get_secret_value(), 12)
+        defaults = {"changeme", "change-me", "password", "baraza", "replace-me"}
+        invalid = [
+            name
+            for name, (value, minimum) in credentials.items()
+            if value is None or len(value.strip()) < minimum or value.strip().lower() in defaults
+        ]
+        if not self.secure_cookies:
+            invalid.append("BARAZA_COOKIE_SECURE")
+        if self.smtp_allow_insecure or (
+            self.smtp_host and not (self.smtp_starttls or self.smtp_ssl)
+        ):
+            invalid.append("BARAZA_SMTP_ALLOW_INSECURE")
+        if invalid:
+            raise RuntimeError("Invalid production settings: " + ", ".join(invalid))
 
 
 @lru_cache

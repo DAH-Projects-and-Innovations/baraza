@@ -8,16 +8,19 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from baraza.adapters.base import CaptureStatus
+from baraza.api.auth import UserDep
 from baraza.api.dependencies import (
     GenerationQueue,
     get_actor,
     get_generation_queue,
     get_meeting_store,
 )
+from baraza.api.meeting_access import meeting_access, shares_for
 from baraza.api.segments import StoreDep
 from baraza.core.anti_invention import Correction
-from baraza.core.ingestion import SegmentStore
-from baraza.core.meeting_record import Meeting
+from baraza.core.capture_records import finalize_transcript
+from baraza.core.meeting_access import Permission, authorize
+from baraza.core.meeting_record import GenerationJob, Meeting
 from baraza.core.minutes import Minutes
 from baraza.core.minutes_review import (
     InvalidSources,
@@ -29,10 +32,12 @@ from baraza.core.minutes_review import (
     save_edit,
     validate,
 )
-from baraza.core.segments import TranscriptSegment
 from baraza.core.speakers import InvalidSpeakerName, clean_name, rename_in_transcript, rename_owner
 from baraza.core.templates import TEMPLATES
 from baraza.core.transcript import Transcript
+from baraza.db.session import DatabaseDep
+from baraza.storage.auth import UserRole, UserRow
+from baraza.storage.meeting_access import MeetingAccessRow
 from baraza.storage.sql import SqlMeetingStore
 
 router = APIRouter(prefix="/meetings", tags=["meetings"])
@@ -52,7 +57,6 @@ async def submit_transcript(
     meeting: Meeting,
     raw: dict[str, Any],
     store: SqlMeetingStore,
-    segments: SegmentStore,
     queue: GenerationQueue,
 ) -> Meeting:
     if meeting.status in (CaptureStatus.PROCESSING, CaptureStatus.DONE):
@@ -70,49 +74,42 @@ async def submit_transcript(
                 status_code=409, detail="Meeting state changed; reload its status."
             ) from error
         raise HTTPException(status_code=422, detail=detail) from error
-    transcript.meeting.title = meeting.title
-    transcript.segments.sort(key=lambda segment: (segment.start, segment.end))
-    meeting.transcript = transcript
-    meeting.status = CaptureStatus.PROCESSING
-    meeting.error = None
-    if not await store.replace_if_unchanged(meeting, previous):
+    if not await finalize_transcript(meeting, transcript, store):
         raise HTTPException(status_code=409, detail="Meeting state changed; reload its status.")
-    await segments.replace(
-        meeting.capture_id,
-        [
-            TranscriptSegment(
-                **segment.model_dump(),
-                meeting_id=meeting.capture_id,
-                segment_id=f"final-{index:08d}",
-                language=transcript.language,
-            )
-            for index, segment in enumerate(transcript.segments)
-        ],
-    )
-    await store.save(meeting)
-    try:
-        await queue.enqueue(meeting.capture_id)
-    except Exception as error:
-        meeting.status = CaptureStatus.FAILED
-        meeting.error = "Generation could not be queued. Retry when the task service is available."
-        await store.save(meeting)
-        raise HTTPException(status_code=503, detail=meeting.error) from error
+    await enqueue_transcript_generation(meeting, store, queue)
     return meeting
 
 
-@router.post("/{meeting_id}/transcript", status_code=202)
+async def enqueue_transcript_generation(
+    meeting: Meeting, store: SqlMeetingStore, queue: GenerationQueue
+) -> None:
+    try:
+        await queue.enqueue(meeting.capture_id)
+    except Exception as error:
+        queued = meeting.model_dump_json()
+        meeting.generation_queue_failed(
+            "Generation could not be queued. Retry when the task service is available."
+        )
+        await store.replace_if_unchanged(meeting, queued)
+        raise HTTPException(status_code=503, detail=meeting.error) from error
+
+
+@router.post(
+    "/{meeting_id}/transcript",
+    status_code=202,
+    dependencies=[Depends(meeting_access(Permission.EDIT))],
+)
 async def post_transcript(
     meeting_id: str,
     payload: dict[str, Any],
     store: MeetingStoreDep,
-    segments: StoreDep,
     queue: QueueDep,
 ) -> Meeting:
     meeting = await require_meeting(store, meeting_id)
-    return await submit_transcript(meeting, payload, store, segments, queue)
+    return await submit_transcript(meeting, payload, store, queue)
 
 
-@router.get("/{meeting_id}/transcript")
+@router.get("/{meeting_id}/transcript", dependencies=[Depends(meeting_access(Permission.READ))])
 async def get_transcript(meeting_id: str, store: MeetingStoreDep) -> Transcript:
     meeting = await require_meeting(store, meeting_id)
     if meeting.transcript is None:
@@ -211,6 +208,8 @@ def summarize(meeting: Meeting) -> MeetingSummary:
 @router.get("")
 async def list_meetings(
     store: MeetingStoreDep,
+    user: UserDep,
+    database: DatabaseDep,
     status: CaptureStatus | None = None,
     needs_review: bool | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -218,6 +217,21 @@ async def list_meetings(
 ) -> MeetingList:
     """Meeting history, most recent first. ``needs_review`` lists drafts waiting for a person."""
     meetings = sorted(await store.list_all(), key=lambda m: m.started_at, reverse=True)
+    if user.role != UserRole.ADMIN:
+        async with database.sessions() as session:
+            shares = await shares_for(user, session)
+        meetings = [
+            meeting
+            for meeting in meetings
+            if authorize(
+                user.role,
+                Permission.READ,
+                email=user.email,
+                organizer=meeting.created_by,
+                participants=meeting.participant_emails,
+                share=shares.get(meeting.capture_id),
+            )
+        ]
     items = [summarize(m) for m in meetings]
     if status is not None:
         items = [i for i in items if i.status == status]
@@ -227,7 +241,49 @@ async def list_meetings(
     return MeetingList(items=page, total=len(items), limit=limit, offset=offset)
 
 
-@router.get("/{meeting_id}/minutes")
+class MeetingShare(BaseModel):
+    permission: Permission
+
+
+@router.get("/{meeting_id}/job", dependencies=[Depends(meeting_access(Permission.READ))])
+async def get_generation_job(meeting_id: str, store: MeetingStoreDep) -> GenerationJob:
+    meeting = await require_meeting(store, meeting_id)
+    if meeting.generation_job is None:
+        raise HTTPException(status_code=404, detail="No generation job for this meeting")
+    return meeting.generation_job
+
+
+@router.put(
+    "/{meeting_id}/access/{user_id}",
+    status_code=204,
+    dependencies=[Depends(meeting_access(Permission.EDIT))],
+)
+async def share_meeting(
+    meeting_id: str,
+    user_id: str,
+    share: MeetingShare,
+    store: MeetingStoreDep,
+    user: UserDep,
+    database: DatabaseDep,
+) -> None:
+    meeting = await require_meeting(store, meeting_id)
+    if user.role != UserRole.ADMIN and user.email.lower() != (meeting.created_by or "").lower():
+        raise HTTPException(status_code=403, detail="Only the organizer can share this meeting")
+    async with database.sessions() as session, session.begin():
+        target = await session.get(UserRow, user_id, with_for_update=True)
+        if target is None or not target.is_active:
+            raise HTTPException(status_code=404, detail="Unknown user")
+        await session.merge(
+            MeetingAccessRow(
+                meeting_id=meeting_id,
+                source="record",
+                user_id=user_id,
+                permission=share.permission.value,
+            )
+        )
+
+
+@router.get("/{meeting_id}/minutes", dependencies=[Depends(meeting_access(Permission.READ))])
 async def get_minutes(meeting_id: str, store: MeetingStoreDep, response: Response) -> Minutes:
     meeting = await require_meeting(store, meeting_id)
     if meeting.minutes is None:
@@ -237,12 +293,15 @@ async def get_minutes(meeting_id: str, store: MeetingStoreDep, response: Respons
     return meeting.minutes
 
 
-@router.get("/{meeting_id}/minutes/meta")
+@router.get("/{meeting_id}/minutes/meta", dependencies=[Depends(meeting_access(Permission.READ))])
 async def get_minutes_state(meeting_id: str, store: MeetingStoreDep) -> MinutesState:
     return minutes_state(await require_meeting(store, meeting_id))
 
 
-@router.get("/{meeting_id}/minutes/revisions")
+@router.get(
+    "/{meeting_id}/minutes/revisions",
+    dependencies=[Depends(meeting_access(Permission.READ))],
+)
 async def list_revisions(meeting_id: str, store: MeetingStoreDep) -> list[RevisionSummary]:
     meeting = await require_meeting(store, meeting_id)
     return [
@@ -253,7 +312,10 @@ async def list_revisions(meeting_id: str, store: MeetingStoreDep) -> list[Revisi
     ]
 
 
-@router.get("/{meeting_id}/minutes/revisions/{version}")
+@router.get(
+    "/{meeting_id}/minutes/revisions/{version}",
+    dependencies=[Depends(meeting_access(Permission.READ))],
+)
 async def get_revision(meeting_id: str, version: int, store: MeetingStoreDep) -> Minutes:
     meeting = await require_meeting(store, meeting_id)
     for revision in meeting.revisions:
@@ -288,7 +350,7 @@ async def apply_review(
     return minutes_state(meeting)
 
 
-@router.put("/{meeting_id}/minutes")
+@router.put("/{meeting_id}/minutes", dependencies=[Depends(meeting_access(Permission.EDIT))])
 async def save_minutes(
     meeting_id: str,
     content: Minutes,
@@ -307,7 +369,10 @@ async def save_minutes(
     )
 
 
-@router.post("/{meeting_id}/minutes/validate")
+@router.post(
+    "/{meeting_id}/minutes/validate",
+    dependencies=[Depends(meeting_access(Permission.EDIT))],
+)
 async def validate_minutes(
     meeting_id: str,
     store: MeetingStoreDep,
@@ -335,7 +400,10 @@ class RenameResult(BaseModel):
     minutes_version: int | None
 
 
-@router.post("/{meeting_id}/speakers/rename")
+@router.post(
+    "/{meeting_id}/speakers/rename",
+    dependencies=[Depends(meeting_access(Permission.EDIT))],
+)
 async def rename_speaker(
     meeting_id: str,
     payload: RenameSpeaker,
@@ -377,24 +445,27 @@ async def rename_speaker(
     )
 
 
-@router.post("/{meeting_id}/retry", status_code=202)
+@router.post(
+    "/{meeting_id}/retry",
+    status_code=202,
+    dependencies=[Depends(meeting_access(Permission.EDIT))],
+)
 async def retry_generation(meeting_id: str, store: MeetingStoreDep, queue: QueueDep) -> Meeting:
     meeting = await require_meeting(store, meeting_id)
     if meeting.status != CaptureStatus.FAILED or meeting.transcript is None:
         raise HTTPException(status_code=409, detail="No failed generation to retry")
     previous = meeting.model_dump_json()
-    meeting.status = CaptureStatus.PROCESSING
-    meeting.error = None
+    meeting.queue_generation()
     if not await store.replace_if_unchanged(meeting, previous):
         raise HTTPException(status_code=409, detail="Generation is already being retried.")
     try:
         await queue.enqueue(meeting_id)
     except Exception as error:
-        meeting.status = CaptureStatus.FAILED
-        meeting.error = (
+        queued = meeting.model_dump_json()
+        meeting.generation_queue_failed(
             "Generation could not be queued. Try again when the task service is available."
         )
-        await store.save(meeting)
+        await store.replace_if_unchanged(meeting, queued)
         raise HTTPException(status_code=503, detail=meeting.error) from error
     return meeting
 
@@ -410,7 +481,11 @@ class RegenerateRequest(BaseModel):
         return value
 
 
-@router.post("/{meeting_id}/minutes/regenerate", status_code=202)
+@router.post(
+    "/{meeting_id}/minutes/regenerate",
+    status_code=202,
+    dependencies=[Depends(meeting_access(Permission.EDIT))],
+)
 async def regenerate_minutes(
     meeting_id: str,
     store: MeetingStoreDep,
@@ -432,16 +507,17 @@ async def regenerate_minutes(
     kept_template = meeting.template
     if payload is not None and payload.template is not None:
         meeting.template = payload.template
-    meeting.status = CaptureStatus.PROCESSING
-    meeting.error = None
+    meeting.queue_generation()
     if not await store.replace_if_unchanged(meeting, previous):
         raise HTTPException(status_code=409, detail="The meeting changed; reload and try again")
     try:
         await queue.enqueue(meeting_id)
     except Exception as error:
+        queued = meeting.model_dump_json()
         meeting.template = kept_template
-        meeting.status = CaptureStatus.DONE
-        meeting.error = "Regeneration could not be queued. The previous draft is kept."
-        await store.save(meeting)
+        meeting.generation_queue_failed(
+            "Regeneration could not be queued. The previous draft is kept.", keep_draft=True
+        )
+        await store.replace_if_unchanged(meeting, queued)
         raise HTTPException(status_code=503, detail=meeting.error) from error
     return meeting
