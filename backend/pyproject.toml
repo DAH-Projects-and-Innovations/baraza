@@ -23,6 +23,12 @@ dependencies = [
 [project.scripts]
 baraza = "baraza.main:run"
 
+[project.optional-dependencies]
+transcription = [
+    "av>=11,<19",
+    "faster-whisper>=1.2.1",
+]
+
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
