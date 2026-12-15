@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Export to Word and PDF (#145, #146): `GET /meetings/{id}/minutes/export?format=md|docx|pdf`
+  returns validated minutes as a file; a draft is refused with `409`. Missing owners and
+  deadlines read "not specified". The meeting page offers Word and PDF next to Markdown.
 - Visible bot (#128): the start form shows the name the assistant will have in the meeting and
   reminds the organizer to tell participants (`GET /captures/bot`), since the pinned Vexa cannot post
   a notice in the meeting chat.
