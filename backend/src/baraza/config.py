@@ -87,7 +87,8 @@ class Settings(BaseSettings):
         default="Baraza – note taker (transcribing)",  # noqa: RUF001 - required display name
         min_length=1,
     )
-    vexa_timeout_seconds: float = Field(default=15, gt=0, le=120)
+    # A cold Vexa took more than 15 s to answer during the first real test (report #40).
+    vexa_timeout_seconds: float = Field(default=60, gt=0, le=120)
     vexa_retries: int = Field(default=2, ge=0, le=5)
 
     @field_validator("vexa_bot_name")
