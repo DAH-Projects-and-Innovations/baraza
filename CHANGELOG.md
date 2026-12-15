@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Import a meeting from a file: `POST /imports` takes a JSON transcript in the common format or
+  an audio/video recording, transcribed on the worker with faster-whisper (optional
+  `transcription` extra, installed in the Docker image). The recording is deleted once
+  transcribed. Lines are attributed to "Speaker 1" (no speaker separation yet). The new meeting
+  page offers "Import a file". This is the fallback when the bot cannot join a call. See
+  `docs/file-import.md`.
 - Visible bot (#128): the start form shows the name the assistant will have in the meeting and
   reminds the organizer to tell participants (`GET /captures/bot`), since the pinned Vexa cannot post
   a notice in the meeting chat.

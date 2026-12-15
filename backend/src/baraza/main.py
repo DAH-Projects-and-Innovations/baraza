@@ -13,6 +13,7 @@ from baraza.api import (
     auth,
     captures,
     health,
+    imports,
     meetings,
     minutes,
     segments,
@@ -73,6 +74,7 @@ def create_app() -> FastAPI:
     app.include_router(vexa_capture.router, dependencies=signed_in)
     app.include_router(minutes.router, dependencies=signed_in)
     app.include_router(templates.router, dependencies=signed_in)
+    app.include_router(imports.router, dependencies=signed_in)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(

@@ -1,4 +1,4 @@
-import { USE_MOCK_API } from "@/lib/config";
+import { API_URL, USE_MOCK_API } from "@/lib/config";
 import { ApiError, apiFetch } from "./client";
 import type {
   CaptureStatus,
@@ -80,4 +80,38 @@ export async function stopCapture(captureId: string): Promise<CaptureStatusRespo
 export async function getBotName(): Promise<string> {
   if (USE_MOCK_API) return "Baraza – note taker (transcribing)";
   return (await apiFetch<{ name: string }>("/captures/bot", { cache: "no-store" })).name;
+}
+
+export interface ImportRequest {
+  file: File;
+  title: string;
+  template: string;
+  /** `YYYY-MM-DD`, or empty to use the transcript's date or today. */
+  meetingDate: string;
+}
+
+/**
+ * `POST /imports`: create a meeting from a transcript (.json) or a recording.
+ * Multipart, so it does not go through `apiFetch` (which sends JSON).
+ */
+export async function importMeeting(body: ImportRequest): Promise<CaptureStatusResponse> {
+  const form = new FormData();
+  form.set("file", body.file);
+  form.set("title", body.title);
+  form.set("template", body.template);
+  form.set("participants_informed", "true");
+  if (body.meetingDate) form.set("meeting_date", body.meetingDate);
+  const response = await fetch(`${API_URL}/imports`, {
+    method: "POST",
+    body: form,
+    credentials: "include",
+    // A large recording takes a while to upload.
+    signal: AbortSignal.timeout(30 * 60 * 1000),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    const message = typeof payload?.detail === "string" ? payload.detail : `${response.status} ${response.statusText}`;
+    throw new ApiError(response.status, message);
+  }
+  return (await response.json()) as CaptureStatusResponse;
 }

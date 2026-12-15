@@ -59,6 +59,19 @@ class GenerationQueue:
         finally:
             await pool.aclose()
 
+    async def enqueue_transcription(self, meeting_id: str, extension: str) -> None:
+        """Transcribe an uploaded recording on the worker, then generate its draft."""
+        pool = await create_pool(RedisSettings.from_dsn(get_settings().redis_url))
+        try:
+            await pool.enqueue_job(
+                "transcribe_file_task",
+                meeting_id,
+                extension,
+                _job_id=f"transcription:{meeting_id}",
+            )
+        finally:
+            await pool.aclose()
+
 
 def get_generation_queue() -> GenerationQueue:
     return GenerationQueue()
