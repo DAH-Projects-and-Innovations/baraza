@@ -1,4 +1,4 @@
-import { USE_MOCK_API } from "@/lib/config";
+import { API_URL, USE_MOCK_API } from "@/lib/config";
 import { getCaptureStatus } from "./captures";
 import { ApiError, apiFetch } from "./client";
 import {
@@ -163,4 +163,25 @@ export async function getTranscript(meetingId: string): Promise<MeetingTranscrip
     if (error instanceof ApiError && error.status === 404) return null;
     throw error;
   }
+}
+
+export type ExportFormat = "docx" | "pdf";
+
+/**
+ * Validated minutes as a Word or PDF file, built by the API (`GET /meetings/{id}/minutes/export`).
+ * The API refuses a draft with 409. Needs the real backend.
+ */
+export async function downloadMinutes(meetingId: string, format: ExportFormat): Promise<Blob> {
+  const response = await fetch(
+    `${API_URL}/meetings/${encodeURIComponent(meetingId)}/minutes/export?format=${format}`,
+    { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(30000) },
+  );
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(
+      response.status,
+      typeof body?.detail === "string" ? body.detail : `${response.status} ${response.statusText}`,
+    );
+  }
+  return response.blob();
 }

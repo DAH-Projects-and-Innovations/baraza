@@ -28,7 +28,7 @@ export function minutesToMarkdown(title: string, minutes: Minutes): string {
 }
 
 /** A safe file name for the download. */
-export function exportFileName(title: string): string {
+export function exportFileName(title: string, extension: "md" | "docx" | "pdf" = "md"): string {
   const slug = title
     .toLowerCase()
     .normalize("NFKD")
@@ -36,5 +36,5 @@ export function exportFileName(title: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 60);
-  return `${slug || "minutes"}.md`;
+  return `${slug || "minutes"}.${extension}`;
 }
