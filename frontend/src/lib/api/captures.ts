@@ -46,6 +46,8 @@ export async function startCapture(body: StartCaptureRequest): Promise<StartCapt
   return apiFetch<StartCaptureResponse>("/captures", {
     method: "POST",
     body: JSON.stringify(body),
+    // A cold capture service can take most of a minute to spawn the bot (BARAZA_VEXA_TIMEOUT_SECONDS).
+    signal: AbortSignal.timeout(90000),
   });
 }
 
