@@ -8,6 +8,7 @@ import structlog
 
 from baraza.adapters.base import AdapterCapabilities, CaptureAdapter, CaptureStatus
 from baraza.config import Settings
+from baraza.core.capture_failures import FailureKind, classify
 from baraza.core.segments import TranscriptSegment, segments_to_transcript
 from baraza.core.transcript import MeetingMetadata, Transcript
 from baraza.vexa.client import BotRequest, BotResponse, BotState, TranscriptResponse, VexaClient
@@ -77,6 +78,7 @@ class VexaAdapter(CaptureAdapter):
         self.client = client
         self.settings = settings
         self._known: dict[str, BotResponse] = {}
+        self._failures: dict[str, FailureKind] = {}
 
     def capabilities(self) -> AdapterCapabilities:
         return AdapterCapabilities(
@@ -137,6 +139,18 @@ class VexaAdapter(CaptureAdapter):
         self.restore(bot)
         return str(bot.id)
 
+    async def abandon(self, meeting_url: str) -> None:
+        try:
+            native_id = meet_native_id(meeting_url)
+            await self.client.stop_bot("google_meet", native_id)
+            structlog.get_logger().info("capture_start_abandoned")
+        except Exception as error:
+            # Nothing to stop, or Vexa still unreachable: the bot ends on its own timeout.
+            structlog.get_logger().info("capture_abandon_skipped", error=type(error).__name__)
+
+    def failure_kind(self, capture_id: str) -> FailureKind | None:
+        return self._failures.get(capture_id)
+
     async def stop(self, capture_id: str) -> None:
         bot = self.handle(capture_id)
         stopped = await self.client.stop_bot(bot.platform, bot.native_meeting_id)
@@ -148,6 +162,16 @@ class VexaAdapter(CaptureAdapter):
         bot = await self.client.get_bot(capture_id)
         self.verify(capture_id, bot)
         self.restore(bot)
+        if bot.status == "failed" and capture_id not in self._failures:
+            reason, stage = bot.failure_details()
+            self._failures[capture_id] = classify(reason, stage)
+            # Reason codes only: no link, title or transcript.
+            structlog.get_logger().warning(
+                "capture_failed",
+                kind=self._failures[capture_id],
+                completion_reason=reason,
+                failure_stage=stage,
+            )
         return STATUS_MAP[bot.status]
 
     async def announce_join(self, capture_id: str) -> None:

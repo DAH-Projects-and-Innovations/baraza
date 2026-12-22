@@ -14,6 +14,7 @@ and speak. Use a throwaway meeting and tell everyone it is a test.
 | Docker runs, 8 GB of free memory or more | `docker info` | |
 | `development` is up to date | `git pull` | |
 | A Google account that can create a Meet | | |
+| The meeting lets guests ask to join | In Meet, **Host controls → Meeting access**: Trusted or Open, not Restricted. With Restricted, Meet answers "You can't join this video call" and the bot never reaches the waiting room (report [0040](reports/0040-real-meet-capture-attempt.md)). Check by opening the link in a private window, signed out: you should see "Ask to join". | |
 
 ## 1. Configure
 

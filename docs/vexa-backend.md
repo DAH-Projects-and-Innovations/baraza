@@ -113,10 +113,16 @@ La première utilisation requiert un accès au registre d'images et au dépôt d
 ## Client et adaptateur
 
 `vexa/client.py` : client async `httpx`, authentification `X-API-Key`, timeout configurable
-(15 s par défaut), deux retries au maximum sur les lectures et l'arrêt idempotent.
+(60 s par défaut, `BARAZA_VEXA_TIMEOUT_SECONDS` ; un Vexa à froid a dépassé 15 s lors du premier essai réel), deux retries au maximum sur les lectures et l'arrêt idempotent.
 Les erreurs réseau/timeouts et HTTP 408/429/500/502/503/504 sont transitoires ; les autres erreurs
 HTTP sont propagées immédiatement. Le backoff est borné. Les redirections ne sont pas suivies.
 `POST /bots` n'est jamais rejoué automatiquement : un timeout peut cacher un bot déjà créé.
+Si `POST /captures` échoue de façon ambiguë (timeout, coupure réseau, 5xx), l'API demande à Vexa
+d'arrêter le bot de ce Meet (`DELETE /bots/google_meet/{code}`, au mieux), sauf si une autre capture
+en cours vise le même lien. Un refus 4xx n'arrête rien : le bot éventuel appartient à quelqu'un d'autre.
+Quand un bot échoue, `completion_reason` et `failure_stage` (au premier niveau ou dans `data`) sont
+journalisés et traduits en message : Meet a refusé le bot (accès « Restricted »), personne ne l'a
+admis, ou cause inconnue (`baraza/core/capture_failures.py`).
 Les réponses sont validées avec Pydantic et les états inconnus sont refusés.
 La clé est masquée dans les représentations et sérialisations des paramètres.
 
@@ -187,8 +193,9 @@ async def start_test_capture():
 ```
 
 Limites de reprise : SQL et la création du bot distant ne forment pas une transaction distribuée.
-Un crash/timeout après la création distante mais avant la persistance du handle exige une
-réconciliation manuelle dans Vexa. Aucun second bot n'est créé par un retry automatique.
+Un crash du processus après la création distante mais avant la persistance du handle exige une
+réconciliation manuelle dans Vexa (un timeout de `POST /captures` est, lui, nettoyé au mieux, voir
+plus haut). Aucun second bot n'est créé par un retry automatique.
 Le schéma est désormais géré par Alembic ; le service Compose `migrate` doit réussir avant
 le démarrage de l'API et du worker. Le service `MinutesService` du sprint 04 enregistre
 le passage à `draft_ready` lors de la sauvegarde d'un brouillon. Son appel depuis le pipeline

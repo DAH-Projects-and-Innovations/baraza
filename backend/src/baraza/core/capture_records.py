@@ -2,6 +2,7 @@
 
 from baraza.adapters.base import CaptureAdapter, CaptureStatus
 from baraza.adapters.vexa import VexaAdapter
+from baraza.core.capture_failures import failure_message
 from baraza.core.meeting_record import Meeting
 from baraza.core.segments import TranscriptSegment
 from baraza.core.transcript import Transcript
@@ -44,7 +45,7 @@ async def refresh_record_capture(
     joined = meeting.status == CaptureStatus.WAITING_ADMISSION and status == CaptureStatus.CAPTURING
     meeting.status = status
     if status == CaptureStatus.FAILED:
-        meeting.error = "The bot could not capture the meeting. Check admission and retry."
+        meeting.error = failure_message(adapter.failure_kind(capture_id))
     if not await store.replace_if_unchanged(meeting, previous):
         return None, False
     if joined and isinstance(adapter, VexaAdapter):

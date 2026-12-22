@@ -79,6 +79,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- Failed captures say why (#40): Vexa's `completion_reason` and `failure_stage` are read, logged
+  (codes only) and turned into an action: Meet refused the assistant (set Meeting access to
+  Trusted or Open), or nobody admitted it. The start form explains the Meeting access setting.
+- A capture start that fails ambiguously (timeout, network error, 5xx) now stops the bot Vexa may
+  have created, unless another live capture uses the same link. Refusals (4xx) stop nothing.
+- `BARAZA_VEXA_TIMEOUT_SECONDS` defaults to 60 instead of 15 (a cold Vexa took longer during the
+  first real test); the web interface waits up to 90 s for a capture to start.
 - Frontend design: shared styles are in CSS layers, so component colours apply again (pills, the
   validated panel, empty fields to fill in, field errors, the single focus ring).
 - Frontend trust: a meeting shows its date, length and speakers instead of an internal id, a
