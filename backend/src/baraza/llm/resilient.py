@@ -181,9 +181,6 @@ class ResilientLLMClient:
         headers = {"Authorization": f"Bearer {s.api_key}"} if s.api_key else {}
         url = s.base_url.rstrip("/") + "/chat/completions"
 
-        if s.debug_log_content:
-            logger.debug("LLM request: %s", payload)
-
         last_error: LLMError | None = None
         retry_after: float | None = None
         for attempt in range(s.max_retries + 1):
@@ -262,8 +259,6 @@ class ResilientLLMClient:
             content = choice["message"]["content"]
         except (KeyError, IndexError, ValueError, TypeError) as exc:
             raise LLMError("Réponse du fournisseur illisible") from exc
-        if self.settings.debug_log_content:
-            logger.debug("LLM response: %s", content)
         if choice.get("finish_reason") == "length":
             raise OutputTruncatedError()
         return content or ""

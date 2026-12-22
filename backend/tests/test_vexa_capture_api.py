@@ -24,6 +24,7 @@ from baraza.db.migrations import upgrade_database
 from baraza.main import create_app
 from baraza.storage.sql import SqlMeetingStore, SqlSegmentStore
 from baraza.vexa.client import VexaClient
+from baraza.worker import poll_vexa_captures
 
 BASE = "http://vexa:8056"
 MEET_URL = "https://meet.google.com/abc-defg-hij"
@@ -128,6 +129,27 @@ def test_vexa_refusal_returns_502_without_details(
     response = client.post("/captures", json=REQUEST)
     assert response.status_code == 502
     assert "private" not in response.text
+
+
+@respx.mock
+def test_worker_finalizes_real_adapter_capture_without_status_request(api) -> None:
+    from unittest.mock import AsyncMock
+
+    client, holder, _ = api
+    respx.post(f"{BASE}/bots").respond(201, json=BOT)
+    capture_id = client.post("/captures", json=REQUEST).json()["capture_id"]
+    respx.get(f"{BASE}/meetings/42").respond(200, json={**BOT, "status": "completed"})
+    respx.get(f"{BASE}/transcripts/by-id/42").respond(
+        200, json={**BOT, "status": "completed", "segments": SEGMENTS}
+    )
+    redis = AsyncMock()
+    store = client.app.dependency_overrides[get_meeting_store]()
+    ctx = {"vexa_record_adapter": holder.adapter, "meeting_store": store, "redis": redis}
+    asyncio.run(poll_vexa_captures(ctx))
+    asyncio.run(poll_vexa_captures(ctx))
+    redis.enqueue_job.assert_awaited_once()
+    assert client.get(f"/meetings/{capture_id}/job").json()["status"] == "queued"
+    assert len(client.get(f"/meetings/{capture_id}/segments").json()) == len(SEGMENTS)
 
 
 def test_adapter_selection_from_configuration(monkeypatch: pytest.MonkeyPatch) -> None:

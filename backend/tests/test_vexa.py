@@ -115,6 +115,19 @@ async def test_status_mapping(client, state):
     assert await adapter.status("42") == STATUS_MAP[state]
 
 
+@pytest.mark.parametrize(
+    ("enabled", "status", "expected"),
+    [(False, "active", 0), (True, "awaiting_admission", 0), (True, "active", 1)],
+)
+@respx.mock
+async def test_join_notice_only_on_supported_active_capture(client, enabled, status, expected):
+    chat = respx.post(f"{BASE}/bots/google_meet/abc-defg-hij/chat").respond(202)
+    adapter = VexaAdapter(client, Settings(_env_file=None, vexa_chat_notice_enabled=enabled))
+    adapter.restore(BotResponse.model_validate({**BOT, "status": status}))
+    await adapter.announce_join("42")
+    assert chat.call_count == expected
+
+
 @pytest.mark.parametrize("code", [408, 429, 500, 502, 503, 504])
 @respx.mock
 async def test_transient_retries(client, code):
