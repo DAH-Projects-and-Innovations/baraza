@@ -2,6 +2,7 @@
 
 from typing import Annotated, Literal
 
+import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints, field_validator
@@ -17,6 +18,7 @@ from baraza.api.meetings import (
 )
 from baraza.api.segments import StoreDep
 from baraza.config import get_settings
+from baraza.core.capture_failures import failure_message
 from baraza.core.meeting_record import Meeting
 from baraza.core.templates import TEMPLATES
 from baraza.core.transcription import SOURCE_ADAPTER
@@ -100,6 +102,23 @@ def capture_response(meeting: Meeting) -> CaptureResponse:
     )
 
 
+def ambiguous_start_failure(error: Exception) -> bool:
+    """The capture service may have created a bot although the request failed.
+
+    A timeout, a dropped connection or a server error can happen after the bot was spawned. A
+    4xx answer means the request was refused: there is nothing of ours to clean up, and the
+    bot that might exist (a conflict) belongs to another capture.
+    """
+    if isinstance(error, httpx.TimeoutException | httpx.NetworkError):
+        return True
+    return isinstance(error, httpx.HTTPStatusError) and error.response.status_code >= 500
+
+
+async def meeting_already_captured(store: MeetingStoreDep, meeting_url: str) -> bool:
+    live = (CaptureStatus.WAITING_ADMISSION, CaptureStatus.CAPTURING)
+    return any(m.meeting_url == meeting_url and m.status in live for m in await store.list_all())
+
+
 @router.post("", status_code=201)
 async def start_capture(
     payload: StartCaptureRequest,
@@ -116,6 +135,12 @@ async def start_capture(
         structlog.get_logger().warning(
             "capture_start_failed", error=type(error).__name__, upstream_status=status
         )
+        # Do not leave a bot that Baraza does not know about in the meeting (report #40), but
+        # never stop the bot of another capture of the same meeting.
+        if ambiguous_start_failure(error) and not await meeting_already_captured(
+            store, payload.meeting_url
+        ):
+            await adapter.abandon(payload.meeting_url)
         raise HTTPException(
             status_code=502, detail="Capture service could not start the bot."
         ) from error
@@ -173,9 +198,7 @@ async def get_capture(
             else:
                 meeting.status = status
                 if status == CaptureStatus.FAILED:
-                    meeting.error = (
-                        "The bot could not capture the meeting. Check admission and retry."
-                    )
+                    meeting.error = failure_message(adapter.failure_kind(capture_id))
                 if not await store.replace_if_unchanged(meeting, previous):
                     meeting = await require_meeting(store, capture_id)
         except HTTPException:
