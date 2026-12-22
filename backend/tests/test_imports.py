@@ -223,3 +223,38 @@ def test_worker_start_removes_only_old_leftover_recordings(tmp_path: Path) -> No
     assert remove_stale_uploads(tmp_path, timedelta(hours=1)) == 1
     assert not old.exists() and recent.exists()
     assert remove_stale_uploads(tmp_path / "missing", timedelta(hours=1)) == 0
+
+
+def test_worker_queues_the_draft_as_a_tracked_generation_job(setup: Setup) -> None:
+    """Without a test queue the worker uses the generation job, like a live capture."""
+    client, store, segments, _, _ = setup
+
+    class FakeRedis:
+        def __init__(self) -> None:
+            self.jobs: list[tuple[str, str, dict[str, object]]] = []
+
+        async def enqueue_job(self, name: str, *, _job_id: str, **kwargs: object) -> None:
+            self.jobs.append((name, _job_id, kwargs))
+
+    redis = FakeRedis()
+    meeting_id = upload(client, "a.mp3", b"audio").json()["capture_id"]
+    ctx = {
+        "meeting_store": store,
+        "segment_store": segments,
+        "redis": redis,
+        "transcriber": FakeTranscriber([RecognizedLine(0.0, 3.0, "Bonjour.")]),
+        "mailer": lambda *_: asyncio.sleep(0),
+    }
+    asyncio.run(transcribe_file_task(ctx, meeting_id, ".mp3"))
+    meeting = asyncio.run(store.get(meeting_id))
+    assert meeting is not None and meeting.generation_job is not None
+    job_id = meeting.generation_job.id
+    assert redis.jobs == [
+        (
+            "generate_minutes_task",
+            f"minutes:{meeting_id}:{job_id}",
+            {"meeting_id": meeting_id, "generation_id": job_id},
+        )
+    ]
+    # The final segments are stored with the transcript, in one transaction.
+    assert [s.text for s in asyncio.run(segments.list(meeting_id))] == ["Bonjour."]

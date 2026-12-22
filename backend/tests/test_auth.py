@@ -473,3 +473,38 @@ def test_sign_in_cannot_be_switched_off_outside_development() -> None:
     Settings(_env_file=None, auth_enabled=False, env="development")
     with pytest.raises(ValidationError, match="only allowed"):
         Settings(_env_file=None, auth_enabled=False, env="production")
+
+
+def test_export_follows_meeting_access(client: TestClient, database: Database) -> None:
+    """Validated minutes are exported only to people who may read the meeting."""
+    store = SqlMeetingStore(database.engine)
+    for capture_id, organizer in (("mine", EMAIL), ("theirs", "other@example.org")):
+        asyncio.run(
+            store.save(
+                Meeting(
+                    capture_id=capture_id,
+                    title="Fictional board",
+                    meeting_url="https://meet.google.com/abc-defg-hij",
+                    adapter="fake",
+                    participants_informed=True,
+                    created_by=organizer,
+                    minutes=Minutes(summary="Fictional summary"),
+                    minutes_status="validated",
+                    minutes_version=2,
+                )
+            )
+        )
+    assert login(client).status_code == 200
+    assert client.get("/meetings/mine/minutes/export?format=pdf").status_code == 200
+    assert client.get("/meetings/theirs/minutes/export?format=pdf").status_code == 404
+
+
+def test_readers_cannot_import_a_meeting(client: TestClient, database: Database) -> None:
+    asyncio.run(create_user(database, "reader@example.org", "Reader", PASSWORD))
+    form = {"title": "Fictional import", "participants_informed": "true"}
+    files = {"file": ("notes.txt", b"x")}
+    assert login(client, email="reader@example.org").status_code == 200
+    assert client.post("/imports", data=form, files=files).status_code == 403
+    assert login(client).status_code == 200
+    # An editor passes the role check and reaches the file type check.
+    assert client.post("/imports", data=form, files=files).status_code == 415

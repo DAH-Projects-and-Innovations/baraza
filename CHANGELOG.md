@@ -7,8 +7,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- **Roles and meeting access (#63, #67).** Accounts are `admin`, `editor` or `reader`.
+  Administrators see every meeting; editors change the meetings they organize or that are shared
+  with them for editing; readers see the meetings they organize, attend or that are shared with
+  them. Other meetings are hidden from the history and answer `404`. Export follows the same
+  rule, and only editors and administrators can start a capture or import a file.
+  **Existing accounts become readers during the migration**: give roles with
+  `python -m baraza.cli set-role --email … --role editor` (`create-user` also takes `--role`).
+- API errors follow RFC 9457 (`application/problem+json`, `detail` kept for messages); each
+  response carries an `X-Request-ID` (#56, #57).
+
 ### Added
 
+- Sharing a meeting: `PUT /meetings/{id}/access/{user_id}` with `read` or `edit`, by its
+  organizer or an administrator.
+- Generation jobs that survive a worker crash (#59, #60, #61): each draft is a tracked job
+  (`GET /meetings/{id}/job`), interrupted jobs are picked up again, transient model failures are
+  retried, and `BARAZA_WORKER_CONCURRENCY` / `BARAZA_LLM_CONCURRENCY` limit the load.
+- `GET /ready` checks Postgres and Redis (and the model with `BARAZA_READINESS_CHECK_LLM`); Compose
+  uses it as the API health check. Production refuses default or short secrets, including a
+  `BARAZA_SECRET_KEY` of fewer than 32 characters (#55, #58).
+- Structured logs with redaction of credentials, emails and meeting text (#57). Prompt and
+  answer logging (`BARAZA_LLM_DEBUG_LOG_CONTENT`) no longer logs anything.
+- Password reset by email (#72): a single-use link valid 30 minutes, which signs the person out
+  everywhere. The frontend page that reads the link is not built yet.
+- Optional notice in the meeting chat when the assistant is admitted
+  (`BARAZA_VEXA_CHAT_NOTICE_ENABLED`, only with a Vexa build that supports chat) (#128).
 - Import a meeting from a file: `POST /imports` takes a JSON transcript in the common format or
   an audio/video recording, transcribed on the worker with faster-whisper (optional
   `transcription` extra, installed in the Docker image). The recording is deleted once
