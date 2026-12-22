@@ -19,6 +19,7 @@ from baraza.api.segments import StoreDep
 from baraza.config import get_settings
 from baraza.core.meeting_record import Meeting
 from baraza.core.templates import TEMPLATES
+from baraza.core.transcription import SOURCE_ADAPTER
 
 router = APIRouter(prefix="/captures", tags=["captures"])
 AdapterDep = Annotated[CaptureAdapter | None, Depends(get_capture_adapter)]
@@ -67,10 +68,16 @@ class CaptureResponse(BaseModel):
     stop_requested: bool = False
     error: str | None = None
     can_retry: bool = False
+    # Made from an imported file, not a live capture: nothing to admit or stop.
+    imported: bool = False
     phase: str = Field(description="Human-readable processing stage; no invented percentage.")
 
 
+IMPORT_ADAPTER = SOURCE_ADAPTER
+
+
 def capture_response(meeting: Meeting) -> CaptureResponse:
+    imported = meeting.adapter == IMPORT_ADAPTER
     return CaptureResponse(
         capture_id=meeting.capture_id,
         meeting_id=meeting.capture_id,
@@ -80,9 +87,12 @@ def capture_response(meeting: Meeting) -> CaptureResponse:
         stop_requested=meeting.stop_requested,
         error=meeting.error,
         can_retry=meeting.status == CaptureStatus.FAILED and meeting.transcript is not None,
+        imported=imported,
         phase={
             CaptureStatus.WAITING_ADMISSION: "Waiting for admission",
-            CaptureStatus.CAPTURING: "Receiving transcript",
+            CaptureStatus.CAPTURING: "Transcribing the recording"
+            if imported
+            else "Receiving transcript",
             CaptureStatus.PROCESSING: "Generating draft minutes",
             CaptureStatus.DONE: "Draft ready for review",
             CaptureStatus.FAILED: "Action required",
@@ -146,6 +156,9 @@ async def get_capture(
     adapter: AdapterDep,
 ) -> CaptureResponse:
     meeting = await require_meeting(store, capture_id)
+    if meeting.adapter == IMPORT_ADAPTER:
+        # The worker moves an import forward; there is no capture service to ask.
+        return capture_response(meeting)
     if meeting.status in (CaptureStatus.WAITING_ADMISSION, CaptureStatus.CAPTURING):
         previous = meeting.model_dump_json()
         adapter = require_adapter(adapter)
@@ -183,6 +196,8 @@ async def stop_capture(
     adapter: AdapterDep,
 ) -> CaptureResponse:
     meeting = await require_meeting(store, capture_id)
+    if meeting.adapter == IMPORT_ADAPTER:
+        raise HTTPException(status_code=409, detail="An imported file has no capture to stop.")
     if meeting.status in (CaptureStatus.PROCESSING, CaptureStatus.DONE, CaptureStatus.FAILED):
         return capture_response(meeting)
     if meeting.stop_requested:
