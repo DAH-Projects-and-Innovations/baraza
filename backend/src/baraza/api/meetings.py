@@ -1,5 +1,7 @@
 """Final transcript ingestion and draft retrieval, shared by every adapter."""
 
+import re
+import unicodedata
 from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Any, Literal
@@ -16,6 +18,7 @@ from baraza.api.dependencies import (
 )
 from baraza.api.segments import StoreDep
 from baraza.core.anti_invention import Correction
+from baraza.core.export import MEDIA_TYPES, ExportFormat, ExportHeader, render
 from baraza.core.ingestion import SegmentStore
 from baraza.core.meeting_record import Meeting
 from baraza.core.minutes import Minutes
@@ -235,6 +238,43 @@ async def get_minutes(meeting_id: str, store: MeetingStoreDep, response: Respons
     response.headers["ETag"] = etag(meeting.minutes_version)
     response.headers["X-Minutes-Status"] = meeting.minutes_status
     return meeting.minutes
+
+
+def export_file_name(title: str, fmt: ExportFormat) -> str:
+    """An ASCII file name: the title is the person's text, so keep it out of the header syntax."""
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_title.lower()).strip("-")[:60]
+    return f"{slug or 'minutes'}.{fmt}"
+
+
+@router.get("/{meeting_id}/minutes/export")
+async def export_minutes(
+    meeting_id: str, store: MeetingStoreDep, format: ExportFormat = "md"
+) -> Response:
+    """Download validated minutes as Markdown, Word or PDF. A draft is never exported."""
+    meeting = await require_meeting(store, meeting_id)
+    if meeting.minutes is None:
+        raise HTTPException(status_code=404, detail="Minutes are not available yet")
+    if meeting.minutes_status != "validated":
+        raise HTTPException(
+            status_code=409, detail="Only validated minutes can be exported. Validate them first."
+        )
+    header = ExportHeader(
+        title=meeting.title,
+        started_at=meeting.started_at,
+        validated_by=meeting.validated_by,
+        validated_at=meeting.validated_at,
+    )
+    return Response(
+        content=render(format, header, meeting.minutes),
+        media_type=MEDIA_TYPES[format],
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{export_file_name(meeting.title, format)}"'
+            ),
+            "ETag": etag(meeting.minutes_version),
+        },
+    )
 
 
 @router.get("/{meeting_id}/minutes/meta")
