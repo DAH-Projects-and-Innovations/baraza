@@ -9,6 +9,7 @@ from baraza.llm.errors import (
     LLMAuthError,
     LLMServerError,
     LLMTimeoutError,
+    ModelNotFoundError,
     ModelUnreachableError,
     OutputTruncatedError,
     QuotaExceededError,
@@ -340,3 +341,14 @@ def test_from_settings_unwraps_secret_str():
         llm_api_key = SecretStr("top-secret")
 
     assert LLMClient.from_settings(S()).settings.api_key == "top-secret"
+
+
+@pytest.mark.asyncio
+async def test_unknown_or_retired_model_is_reported_and_not_retried():
+    """Gemini answers 404 for a retired model ("no longer available to new users")."""
+    body = {"error": {"code": 404, "message": "This model models/old is no longer available"}}
+    client, sleeps = make_client(lambda r: httpx.Response(404, json=body))
+    with pytest.raises(ModelNotFoundError) as raised:
+        await client.complete(MSGS)
+    assert raised.value.status == 404
+    assert sleeps == []

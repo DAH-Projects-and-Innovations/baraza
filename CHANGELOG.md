@@ -105,6 +105,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A failed draft says what to fix (unknown or retired model, refused key, quota, no answer, cut-off
+  or invalid answer) instead of "Check the model service". The worker logs `generation_failed`
+  with the kind of failure, the provider's HTTP status and the model name, never any meeting
+  text. A 404 from the provider is now reported as an unknown model and not retried.
+- The E2E checklist no longer recommends `gemini-2.5-flash`, retired for new users; `docs/llm.md`
+  explains how to diagnose a failed draft and list the models a key can use.
 - Failed captures say why (#40): Vexa's `completion_reason` and `failure_stage` are read, logged
   (codes only) and turned into an action: Meet refused the assistant (set Meeting access to
   Trusted or Open), or nobody admitted it. The start form explains the Meeting access setting.

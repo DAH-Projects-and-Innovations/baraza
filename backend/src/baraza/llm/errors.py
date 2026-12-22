@@ -7,9 +7,11 @@ class LLMError(Exception):
     code = "llm_error"
     user_message = "Le modèle de langage a rencontré une erreur."
 
-    def __init__(self, detail: str | None = None):
+    def __init__(self, detail: str | None = None, *, status: int | None = None):
         super().__init__(detail or self.user_message)
         self.detail = detail
+        # HTTP status of the provider's answer, when there was one: safe to log.
+        self.status = status
 
 
 class ModelUnreachableError(LLMError):
@@ -20,6 +22,13 @@ class ModelUnreachableError(LLMError):
 class LLMTimeoutError(LLMError):
     code = "timeout"
     user_message = "Le modèle de langage a mis trop de temps à répondre."
+
+
+class ModelNotFoundError(LLMError):
+    """The provider does not know the configured model (retired, misspelled, not in the plan)."""
+
+    code = "model_not_found"
+    user_message = "Le fournisseur ne connaît pas le modèle configuré."
 
 
 class LLMServerError(LLMError):

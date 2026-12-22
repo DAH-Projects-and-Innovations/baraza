@@ -27,6 +27,7 @@ from baraza.api.meetings import submit_transcript
 from baraza.config import get_settings
 from baraza.core.capture_records import refresh_record_capture
 from baraza.core.captures import VexaCaptureService
+from baraza.core.generation_failures import failure_message as generation_failure_message
 from baraza.core.meeting_record import GenerationJob
 from baraza.core.minutes_review import record_generated
 from baraza.core.notifications import Kind, notify
@@ -130,12 +131,19 @@ async def generate_minutes_task(
                 raise Retry(defer=5 * 2 ** (job.attempts - 1)) from None
             return
         keep_draft = meeting.minutes is not None
-        message = (
-            "Regeneration failed. The previous draft is kept; try again later."
-            if keep_draft
-            else "Draft generation failed. Check the model service, then retry."
+        # The kind of failure and the provider's HTTP status only: never its answer or the text.
+        structlog.get_logger().warning(
+            "generation_failed",
+            meeting_id=meeting_id,
+            error=type(error).__name__,
+            code=getattr(error, "code", None),
+            upstream_status=getattr(error, "status", None),
+            model=get_settings().llm_model,
+            attempt=job.attempts,
         )
-        meeting.generation_queue_failed(message, keep_draft=keep_draft)
+        meeting.generation_queue_failed(
+            generation_failure_message(error, kept_draft=keep_draft), keep_draft=keep_draft
+        )
     job.updated_at = datetime.now(UTC)
     if await store.replace_if_unchanged(meeting, running):
         await _notify_outcome(ctx, meeting)
