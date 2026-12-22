@@ -24,6 +24,7 @@ from .errors import (
     LLMError,
     LLMServerError,
     LLMTimeoutError,
+    ModelNotFoundError,
     ModelUnreachableError,
     OutputTruncatedError,
     QuotaExceededError,
@@ -245,13 +246,16 @@ class ResilientLLMClient:
             return ResponseFormatUnsupportedError(), False
         if status == 429:
             if "insufficient_quota" in body or "billing" in body:
-                return QuotaExceededError(), False  # inutile de réessayer
-            return QuotaExceededError("rate limited"), True
+                return QuotaExceededError(status=status), False  # inutile de réessayer
+            return QuotaExceededError("rate limited", status=status), True
         if status in (401, 403):
-            return LLMAuthError(), False
+            return LLMAuthError(status=status), False
+        if status == 404:
+            # Gemini, OpenAI and most gateways answer 404 for an unknown or retired model.
+            return ModelNotFoundError(f"HTTP {status}", status=status), False
         if status >= 500:
-            return LLMServerError(f"HTTP {status}"), True
-        return LLMError(f"HTTP {status}"), False
+            return LLMServerError(f"HTTP {status}", status=status), True
+        return LLMError(f"HTTP {status}", status=status), False
 
     def _extract(self, resp: httpx.Response) -> str:
         try:
