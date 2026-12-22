@@ -7,6 +7,11 @@ services:
   api:
     build: ./backend
     env_file: ${BARAZA_ENV_FILE:-.env}
+    environment:
+      BARAZA_UPLOAD_DIR: /data/uploads
+    volumes:
+      # Imported recordings wait here for the worker, which deletes them once transcribed.
+      - uploads:/data/uploads
     networks: [default, vexa-internal]
     ports:
       - "8000:8000"
@@ -35,6 +40,13 @@ services:
     build: ./backend
     env_file: ${BARAZA_ENV_FILE:-.env}
     command: ["arq", "baraza.worker.WorkerSettings"]
+    environment:
+      BARAZA_UPLOAD_DIR: /data/uploads
+      HF_HOME: /data/models
+    volumes:
+      - uploads:/data/uploads
+      # faster-whisper weights for imported recordings, downloaded once.
+      - whisper-models:/data/models
     networks: [default, vexa-internal]
     depends_on:
       postgres:
@@ -161,6 +173,8 @@ services:
 
 volumes:
   postgres-data:
+  uploads:
+  whisper-models:
   ollama-data:
   vexa-postgres:
   vexa-redis:

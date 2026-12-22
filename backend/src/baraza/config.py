@@ -1,6 +1,8 @@
 """Configuration read from environment variables (see .env.example)."""
 
+import tempfile
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -111,6 +113,19 @@ class Settings(BaseSettings):
         if not name:
             raise ValueError("Vexa bot name must contain visible text")
         return name
+
+    # Import of a recording or a transcript file (fallback when the bot cannot join).
+    # The API and the worker must share this directory (a Docker volume in Compose).
+    upload_dir: Path = Path(tempfile.gettempdir()) / "baraza-uploads"
+    upload_max_mb: int = Field(default=500, ge=1, le=4096)
+    # faster-whisper: a model size ("small") or a local model directory for offline use.
+    whisper_model: str = "small"
+    whisper_device: str = "cpu"
+    whisper_compute_type: str = "int8"
+    # ISO 639-1 code; empty lets the model detect the language.
+    whisper_language: str = ""
+    # A long recording on a CPU takes a while: the worker gives up after this many minutes.
+    transcription_timeout_minutes: int = Field(default=240, ge=5, le=1440)
 
     # Retention period for transcripts and minutes, in days (0 = unlimited).
     retention_days: int = 0

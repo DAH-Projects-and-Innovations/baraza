@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Import a meeting from a file: `POST /imports` takes a JSON transcript in the common format or
+  an audio/video recording, transcribed on the worker with faster-whisper (optional
+  `transcription` extra, installed in the Docker image). The recording is deleted once
+  transcribed. Lines are attributed to "Speaker 1" (no speaker separation yet). The new meeting
+  page offers "Import a file". This is the fallback when the bot cannot join a call. See
+  `docs/file-import.md`.
 - Export to Word and PDF (#145, #146): `GET /meetings/{id}/minutes/export?format=md|docx|pdf`
   returns validated minutes as a file; a draft is refused with `409`. Missing owners and
   deadlines read "not specified". The meeting page offers Word and PDF next to Markdown.

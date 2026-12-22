@@ -4,9 +4,11 @@ Run with: ``uv run arq baraza.worker.WorkerSettings``
 """
 
 import asyncio
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, ClassVar
 
 import httpx
@@ -14,11 +16,14 @@ import structlog
 from arq import Retry, cron
 from arq.connections import RedisSettings
 from arq.worker import func
+from fastapi import HTTPException
 from redis.exceptions import LockError
 
 from baraza.adapters.base import CaptureStatus
 from baraza.adapters.vexa import VexaAdapter
-from baraza.api.dependencies import enqueue_generation, get_meeting_store
+from baraza.api.dependencies import GenerationQueue, enqueue_generation, get_meeting_store
+from baraza.api.imports import upload_path
+from baraza.api.meetings import submit_transcript
 from baraza.config import get_settings
 from baraza.core.capture_records import refresh_record_capture
 from baraza.core.captures import VexaCaptureService
@@ -26,6 +31,13 @@ from baraza.core.meeting_record import GenerationJob
 from baraza.core.minutes_review import record_generated
 from baraza.core.notifications import Kind, notify
 from baraza.core.pipeline import generate_checked_minutes
+from baraza.core.transcription import (
+    SOURCE_ADAPTER,
+    NoSpeechFound,
+    TranscriptionUnavailable,
+    WhisperTranscriber,
+    recognition_to_transcript,
+)
 from baraza.db.session import Database
 from baraza.llm.errors import LLMServerError, LLMTimeoutError, ModelUnreachableError
 from baraza.llm.resilient import ResilientLLMClient
@@ -158,10 +170,104 @@ async def _notify_outcome(ctx: dict[str, Any], meeting: Any) -> None:
         structlog.get_logger().warning("notification_error", meeting_id=meeting.capture_id)
 
 
+_transcriber: WhisperTranscriber | None = None
+
+
+def _default_transcriber() -> WhisperTranscriber:
+    # One model per worker process: loading it takes seconds and hundreds of MB.
+    global _transcriber
+    if _transcriber is None:
+        _transcriber = WhisperTranscriber(get_settings())
+    return _transcriber
+
+
+async def transcribe_file_task(ctx: dict[str, Any], meeting_id: str, extension: str) -> None:
+    """Turn an imported recording into a transcript, then queue its draft.
+
+    The recording is deleted afterwards, whatever the outcome (unless the deployment keeps
+    audio on purpose). No transcript text goes to logs or user-facing errors.
+    """
+    store = ctx.get("meeting_store") or get_meeting_store()
+    path = upload_path(meeting_id, extension)
+    try:
+        meeting = await store.get(meeting_id)
+        if (
+            meeting is None
+            or meeting.adapter != SOURCE_ADAPTER
+            or meeting.status != CaptureStatus.CAPTURING
+        ):
+            return
+        transcriber = ctx.get("transcriber") or _default_transcriber()
+        try:
+            recognition = await asyncio.to_thread(transcriber.transcribe, path)
+            transcript = recognition_to_transcript(
+                recognition, title=meeting.title, started_at=meeting.started_at
+            )
+        except asyncio.CancelledError:
+            # The job timed out (BARAZA_TRANSCRIPTION_TIMEOUT_MINUTES) or the worker stopped.
+            meeting.status = CaptureStatus.FAILED
+            meeting.error = (
+                "Transcription took too long or was interrupted. Import a shorter file or retry."
+            )
+            await asyncio.shield(store.save(meeting))
+            raise
+        except Exception as error:
+            meeting.status = CaptureStatus.FAILED
+            meeting.error = _transcription_error(error)
+            structlog.get_logger().warning(
+                "transcription_failed", meeting_id=meeting_id, error=type(error).__name__
+            )
+            await store.save(meeting)
+            await _notify_outcome(ctx, meeting)
+            return
+        # The same generation job as a live capture: tracked, recovered and retried.
+        queue = ctx.get("queue") or GenerationQueue(ctx["redis"], store)
+        try:
+            await submit_transcript(meeting, transcript.model_dump(mode="json"), store, queue)
+        except HTTPException:
+            # submit_transcript has already recorded the failure on the meeting.
+            failed = await store.get(meeting_id)
+            if failed is not None:
+                await _notify_outcome(ctx, failed)
+    finally:
+        if get_settings().delete_audio_after_transcription:
+            path.unlink(missing_ok=True)
+
+
+def _transcription_error(error: Exception) -> str:
+    if isinstance(error, NoSpeechFound):
+        return "No speech was found in the recording. Check the file and import it again."
+    if isinstance(error, TranscriptionUnavailable):
+        return "Recording import is not installed on this server. Import a JSON transcript."
+    return "The recording could not be transcribed. Check that it plays, then import it again."
+
+
+def remove_stale_uploads(upload_dir: Path, older_than: timedelta) -> int:
+    """Delete recordings left by a crash: no job can still be working on them.
+
+    A file younger than the transcription timeout may belong to a queued job and is kept.
+    """
+    if not upload_dir.is_dir():
+        return 0
+    limit = time.time() - older_than.total_seconds()
+    removed = 0
+    for path in upload_dir.iterdir():
+        if path.is_file() and path.stat().st_mtime < limit:
+            path.unlink(missing_ok=True)
+            removed += 1
+    return removed
+
+
 async def startup(ctx: dict[str, Any]) -> None:
     settings = get_settings()
     settings.validate_startup()
     configure_logging(settings)
+    if settings.delete_audio_after_transcription:
+        removed = remove_stale_uploads(
+            settings.upload_dir, timedelta(minutes=settings.transcription_timeout_minutes)
+        )
+        if removed:
+            structlog.get_logger().info("stale_uploads_removed", count=removed)
     database = Database(settings.database_url)
     ctx["database"] = database
     ctx["meeting_store"] = SqlMeetingStore(database.engine)
@@ -259,6 +365,12 @@ class WorkerSettings:
         func(start_vexa_capture_task, max_tries=1),
         stop_vexa_capture_task,
         func(poll_vexa_captures, keep_result=0, max_tries=1),
+        # Never retried: a second attempt would find the recording already deleted.
+        func(
+            transcribe_file_task,
+            max_tries=1,
+            timeout=timedelta(minutes=get_settings().transcription_timeout_minutes),
+        ),
     ]
     on_startup = startup
     on_shutdown = shutdown

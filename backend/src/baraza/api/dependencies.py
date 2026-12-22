@@ -58,6 +58,17 @@ class GenerationQueue:
         if meeting is not None and meeting.generation_job is not None:
             await enqueue_generation(self.pool, meeting_id, meeting.generation_job.id)
 
+    async def enqueue_transcription(self, meeting_id: str, extension: str) -> None:
+        """Transcribe an uploaded recording on the worker, then generate its draft."""
+        assert self.pool is not None
+        await enqueue(
+            self.pool,
+            "transcribe_file_task",
+            f"transcription:{meeting_id}",
+            meeting_id=meeting_id,
+            extension=extension,
+        )
+
 
 def new_job_pool() -> ArqRedis:
     pool = ConnectionPool.from_url(

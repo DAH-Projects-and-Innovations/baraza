@@ -303,9 +303,7 @@ def export_file_name(title: str, fmt: ExportFormat) -> str:
     return f"{slug or 'minutes'}.{fmt}"
 
 
-@router.get(
-    "/{meeting_id}/minutes/export", dependencies=[Depends(meeting_access(Permission.READ))]
-)
+@router.get("/{meeting_id}/minutes/export", dependencies=[Depends(meeting_access(Permission.READ))])
 async def export_minutes(
     meeting_id: str, store: MeetingStoreDep, format: ExportFormat = "md"
 ) -> Response:
