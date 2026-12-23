@@ -5,11 +5,12 @@ WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_NO_DEV=1
 
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --locked --no-install-project
+# "transcription" adds faster-whisper, for meetings imported from a recording.
+RUN uv sync --locked --no-install-project --extra transcription
 COPY src ./src
 COPY alembic.ini ./
 COPY alembic ./alembic
-RUN uv sync --locked
+RUN uv sync --locked --extra transcription
 
 ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000

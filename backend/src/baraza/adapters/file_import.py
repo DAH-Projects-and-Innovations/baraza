@@ -1,7 +1,8 @@
 """File import adapter (fallback path, works for any platform).
 
-For now only a JSON transcript in the common format is supported.
-TODO: audio/video via faster-whisper + pyannote.audio.
+Parses a JSON transcript in the common format. Recordings are transcribed by
+``baraza.core.transcription`` on the worker; ``POST /imports`` accepts both (docs/file-import.md).
+Speaker separation (pyannote.audio) is not done yet.
 """
 
 from baraza.core.transcript import Transcript

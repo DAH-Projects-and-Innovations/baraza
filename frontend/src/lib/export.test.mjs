@@ -24,4 +24,6 @@ test("markdown keeps missing owners and deadlines as not specified", () => {
 test("file name is a safe slug", () => {
   assert.equal(exportFileName("Réunion: Budget Q4!"), "reunion-budget-q4.md");
   assert.equal(exportFileName("???"), "minutes.md");
+  assert.equal(exportFileName("Réunion: Budget Q4!", "pdf"), "reunion-budget-q4.pdf");
+  assert.equal(exportFileName("Board", "docx"), "board.docx");
 });

@@ -78,6 +78,8 @@ Details in [docs/architecture.md](docs/architecture.md).
 
 La [documentation en français des sprints 01 à 04](docs/bilan-thierry-sprints-01-04.fr.md)
 présente les réalisations backend et Vexa, les vérifications effectuées et les validations restantes.
+Le [bilan backend et capture du sprint 05](docs/sprint05-thierry.md) indique
+l’état de chaque ticket et les validations encore nécessaires.
 
 ## License
 

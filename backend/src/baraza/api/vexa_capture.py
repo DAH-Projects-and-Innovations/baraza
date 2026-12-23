@@ -12,11 +12,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
 from baraza.adapters.vexa import VexaAdapter
+from baraza.api.auth import UserDep
+from baraza.api.dependencies import get_meeting_store
+from baraza.api.meeting_access import meeting_access, require_creator
 from baraza.config import get_settings
 from baraza.core.captures import VexaCaptureService
+from baraza.core.meeting_access import Permission
 from baraza.db.session import DatabaseDep
 from baraza.storage.captures import SqlCaptureStore, StoredMeeting
-from baraza.storage.sql import SqlSegmentStore
+from baraza.storage.sql import SqlMeetingStore, SqlSegmentStore
 from baraza.vexa.client import VexaClient
 
 router = APIRouter(prefix="/meetings/{meeting_id}", tags=["vexa-capture"])
@@ -53,12 +57,18 @@ ServiceDep = Annotated[VexaCaptureService, Depends(get_capture_service)]
 StoreDep = Annotated[SqlCaptureStore, Depends(get_capture_store)]
 
 
-@router.post("/capture", status_code=201)
+@router.post("/capture", status_code=201, dependencies=[Depends(require_creator)])
 async def start_capture(
-    meeting_id: str, request: StartCapture, service: ServiceDep
+    meeting_id: str,
+    request: StartCapture,
+    service: ServiceDep,
+    user: UserDep,
+    records: Annotated[SqlMeetingStore, Depends(get_meeting_store)],
 ) -> CaptureStarted:
+    if user.id != "local-user" and await records.get(meeting_id) is not None:
+        raise HTTPException(status_code=404, detail="Unknown meeting")
     try:
-        capture_id = await service.start(meeting_id, request.meeting_url)
+        capture_id = await service.start(meeting_id, request.meeting_url, created_by=user.email)
     except IntegrityError:
         raise HTTPException(status_code=409, detail="Meeting already has a capture") from None
     except (httpx.HTTPError, ValueError):
@@ -66,7 +76,11 @@ async def start_capture(
     return CaptureStarted(capture_id=capture_id)
 
 
-@router.post("/capture/stop", status_code=202)
+@router.post(
+    "/capture/stop",
+    status_code=202,
+    dependencies=[Depends(meeting_access(Permission.EDIT, "capture"))],
+)
 async def stop_capture(meeting_id: str, service: ServiceDep) -> dict[str, str]:
     try:
         await service.stop(meeting_id)
@@ -79,7 +93,7 @@ async def stop_capture(meeting_id: str, service: ServiceDep) -> dict[str, str]:
     return {"status": "stopping"}
 
 
-@router.get("/status")
+@router.get("/status", dependencies=[Depends(meeting_access(Permission.READ, "capture"))])
 async def meeting_status(meeting_id: str, store: StoreDep) -> StoredMeeting:
     try:
         return await store.get(meeting_id)

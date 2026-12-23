@@ -24,6 +24,7 @@ from .errors import (
     LLMError,
     LLMServerError,
     LLMTimeoutError,
+    ModelNotFoundError,
     ModelUnreachableError,
     OutputTruncatedError,
     QuotaExceededError,
@@ -181,9 +182,6 @@ class ResilientLLMClient:
         headers = {"Authorization": f"Bearer {s.api_key}"} if s.api_key else {}
         url = s.base_url.rstrip("/") + "/chat/completions"
 
-        if s.debug_log_content:
-            logger.debug("LLM request: %s", payload)
-
         last_error: LLMError | None = None
         retry_after: float | None = None
         for attempt in range(s.max_retries + 1):
@@ -248,13 +246,16 @@ class ResilientLLMClient:
             return ResponseFormatUnsupportedError(), False
         if status == 429:
             if "insufficient_quota" in body or "billing" in body:
-                return QuotaExceededError(), False  # inutile de réessayer
-            return QuotaExceededError("rate limited"), True
+                return QuotaExceededError(status=status), False  # inutile de réessayer
+            return QuotaExceededError("rate limited", status=status), True
         if status in (401, 403):
-            return LLMAuthError(), False
+            return LLMAuthError(status=status), False
+        if status == 404:
+            # Gemini, OpenAI and most gateways answer 404 for an unknown or retired model.
+            return ModelNotFoundError(f"HTTP {status}", status=status), False
         if status >= 500:
-            return LLMServerError(f"HTTP {status}"), True
-        return LLMError(f"HTTP {status}"), False
+            return LLMServerError(f"HTTP {status}", status=status), True
+        return LLMError(f"HTTP {status}", status=status), False
 
     def _extract(self, resp: httpx.Response) -> str:
         try:
@@ -262,8 +263,6 @@ class ResilientLLMClient:
             content = choice["message"]["content"]
         except (KeyError, IndexError, ValueError, TypeError) as exc:
             raise LLMError("Réponse du fournisseur illisible") from exc
-        if self.settings.debug_log_content:
-            logger.debug("LLM response: %s", content)
         if choice.get("finish_reason") == "length":
             raise OutputTruncatedError()
         return content or ""
