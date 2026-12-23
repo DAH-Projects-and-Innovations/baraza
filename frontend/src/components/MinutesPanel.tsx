@@ -7,7 +7,9 @@ import {
   getMinutesDoc,
   getRevisions,
   saveMinutes,
+  downloadMinutes,
   validateMinutes,
+  type ExportFormat,
   type MinutesDoc,
 } from "@/lib/api/meetings";
 import type { Correction, Minutes, RevisionSummary, SourceRef } from "@/lib/api/types";
@@ -485,7 +487,7 @@ export function MinutesPanel({
               </div>
             ) : null}
 
-            <ExportCard title={title} minutes={doc!.minutes} validated={validated} />
+            <ExportCard meetingId={meetingId} title={title} minutes={doc!.minutes} validated={validated} />
 
             <div className="card flex flex-col gap-2.5 p-6">
               <span className="font-display text-lg font-bold">Source</span>
@@ -594,17 +596,45 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function ExportCard({ title, minutes, validated }: { title: string; minutes: Minutes; validated: boolean }) {
+function saveBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function ExportCard({
+  meetingId,
+  title,
+  minutes,
+  validated,
+}: {
+  meetingId: string;
+  title: string;
+  minutes: Minutes;
+  validated: boolean;
+}) {
   const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState<ExportFormat | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const markdown = () => minutesToMarkdown(title, minutes);
 
   function download() {
-    const url = URL.createObjectURL(new Blob([markdown()], { type: "text/markdown;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = exportFileName(title);
-    link.click();
-    URL.revokeObjectURL(url);
+    saveBlob(new Blob([markdown()], { type: "text/markdown;charset=utf-8" }), exportFileName(title));
+  }
+
+  async function downloadFile(format: ExportFormat) {
+    setBusy(format);
+    setError(null);
+    try {
+      saveBlob(await downloadMinutes(meetingId, format), exportFileName(title, format));
+    } catch (e) {
+      setError(errorMessage(e, "The file could not be downloaded. Try again."));
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function copy() {
@@ -624,6 +654,31 @@ function ExportCard({ title, minutes, validated }: { title: string; minutes: Min
         <>
           <span className="text-sm leading-normal text-secondary">Take the validated minutes with you.</span>
           <button type="button" onClick={download} className="btn btn-secondary">Download as Markdown</button>
+          {REVIEW_AVAILABLE && (
+            <>
+              <button
+                type="button"
+                onClick={() => void downloadFile("docx")}
+                disabled={busy !== null}
+                className="btn btn-secondary"
+              >
+                {busy === "docx" ? "Preparing…" : "Download as Word"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void downloadFile("pdf")}
+                disabled={busy !== null}
+                className="btn btn-secondary"
+              >
+                {busy === "pdf" ? "Preparing…" : "Download as PDF"}
+              </button>
+            </>
+          )}
+          {error && (
+            <span role="alert" className="text-sm text-red-700">
+              {error}
+            </span>
+          )}
           <button type="button" onClick={() => void copy()} className="btn btn-secondary">
             {copied ? "Copied" : "Copy as text"}
           </button>

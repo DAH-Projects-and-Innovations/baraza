@@ -14,7 +14,9 @@ dependencies = [
     "httpx>=0.29.0",
     "openai>=3.60.0",
     "pydantic-settings>=2.16.3",
+    "python-docx>=1.2.0",
     "python-multipart>=0.0.34",
+    "reportlab>=5.1.3",
     "sqlalchemy[asyncio]>=2.1.9",
     "structlog>=26.1.0",
     "uvicorn[standard]>=0.54.0",
@@ -22,6 +24,12 @@ dependencies = [
 
 [project.scripts]
 baraza = "baraza.main:run"
+
+[project.optional-dependencies]
+transcription = [
+    "av>=11,<19",
+    "faster-whisper>=1.2.1",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
@@ -36,6 +44,7 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "respx>=0.22.0",
     "ruff>=0.17.6",
+    "types-reportlab>=5.1.0.20261204",
 ]
 
 [tool.ruff]

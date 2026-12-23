@@ -104,6 +104,11 @@ export function StartMeetingForm() {
           participants before you start: it cannot post a notice in the meeting chat.
         </p>
       )}
+      <p className="text-sm leading-relaxed text-secondary">
+        The assistant joins as a guest and asks to be admitted. If Meet&apos;s <strong>Meeting
+        access</strong> is set to Restricted (Host controls), Meet refuses it: choose Trusted or Open,
+        and stay in the call to admit it.
+      </p>
       <label className="flex items-start gap-3 rounded-xl border border-accent-line bg-accent-soft px-4 py-3 text-sm leading-normal text-accent-ink">
         <input type="checkbox" checked={consent} required disabled={pending}
           onChange={(event) => setConsent(event.target.checked)} className="mt-1 h-4 w-4 accent-[#2457f5]" />

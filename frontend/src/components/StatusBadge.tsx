@@ -16,7 +16,13 @@ const BADGE_STYLES: Record<CaptureStatus, string> = {
   failed: "bg-red-100 text-red-800",
 };
 
-export function StatusBadge({ status }: { status: CaptureStatus | null }) {
+/** An imported file is transcribed, not captured live. */
+const IMPORT_LABELS: Partial<Record<CaptureStatus, string>> = {
+  capturing: "Transcribing",
+  failed: "Import failed",
+};
+
+export function StatusBadge({ status, imported = false }: { status: CaptureStatus | null; imported?: boolean }) {
   if (!status) {
     return <span className="text-sm text-muted">Loading status…</span>;
   }
@@ -31,7 +37,7 @@ export function StatusBadge({ status }: { status: CaptureStatus | null }) {
         aria-hidden="true"
         className={`h-1.75 w-1.75 rounded-full ${status === "capturing" ? "bg-accent" : "bg-current"} ${pulsing ? "animate-pulse" : ""}`}
       />
-      {STATUS_LABELS[status]}
+      {(imported && IMPORT_LABELS[status]) || STATUS_LABELS[status]}
     </span>
   );
 }

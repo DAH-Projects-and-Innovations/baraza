@@ -50,6 +50,8 @@ export interface CaptureStatusResponse {
   phase?: string;
   error?: string | null;
   can_retry?: boolean;
+  /** Made from an imported file: nothing to admit or stop. */
+  imported?: boolean;
 }
 
 /** Mirrors `Minutes` in backend/src/baraza/core/minutes.py. Missing info is `null`. */

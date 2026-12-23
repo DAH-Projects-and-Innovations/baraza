@@ -98,7 +98,8 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
     }
   }
 
-  const canStop = !details?.stop_requested && (status === "waiting_admission" || status === "capturing");
+  const canStop =
+    !details?.imported && !details?.stop_requested && (status === "waiting_admission" || status === "capturing");
 
   async function onRetry() {
     setStopping(true);
@@ -138,7 +139,7 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
           {validated ? (
             <span role="status" className="rounded-full bg-brand-soft px-3 py-1 text-[13px] font-semibold text-brand-ink">Validated</span>
           ) : (
-            <StatusBadge status={status} />
+            <StatusBadge status={status} imported={details?.imported ?? false} />
           )}
           {canStop && (
             <button type="button" onClick={onStop} disabled={stopping} className="btn btn-secondary min-h-10 border-accent px-4 text-sm text-accent-ink">
