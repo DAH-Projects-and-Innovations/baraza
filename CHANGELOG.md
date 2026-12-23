@@ -7,8 +7,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- **Roles and meeting access (#63, #67).** Accounts are `admin`, `editor` or `reader`.
+  Administrators see every meeting; editors change the meetings they organize or that are shared
+  with them for editing; readers see the meetings they organize, attend or that are shared with
+  them. Other meetings are hidden from the history and answer `404`. Export follows the same
+  rule, and only editors and administrators can start a capture or import a file.
+  **Existing accounts become readers during the migration**: give roles with
+  `python -m baraza.cli set-role --email … --role editor` (`create-user` also takes `--role`).
+- API errors follow RFC 9457 (`application/problem+json`, `detail` kept for messages); each
+  response carries an `X-Request-ID` (#56, #57).
+
 ### Added
 
+- Sharing a meeting: `PUT /meetings/{id}/access/{user_id}` with `read` or `edit`, by its
+  organizer or an administrator.
+- Generation jobs that survive a worker crash (#59, #60, #61): each draft is a tracked job
+  (`GET /meetings/{id}/job`), interrupted jobs are picked up again, transient model failures are
+  retried, and `BARAZA_WORKER_CONCURRENCY` / `BARAZA_LLM_CONCURRENCY` limit the load.
+- `GET /ready` checks Postgres and Redis (and the model with `BARAZA_READINESS_CHECK_LLM`); Compose
+  uses it as the API health check. Production refuses default or short secrets, including a
+  `BARAZA_SECRET_KEY` of fewer than 32 characters (#55, #58).
+- Structured logs with redaction of credentials, emails and meeting text (#57). Prompt and
+  answer logging (`BARAZA_LLM_DEBUG_LOG_CONTENT`) no longer logs anything.
+- Password reset by email (#72): a single-use link valid 30 minutes, which signs the person out
+  everywhere. The frontend page that reads the link is not built yet.
+- Optional notice in the meeting chat when the assistant is admitted
+  (`BARAZA_VEXA_CHAT_NOTICE_ENABLED`, only with a Vexa build that supports chat) (#128).
+- Import a meeting from a file: `POST /imports` takes a JSON transcript in the common format or
+  an audio/video recording, transcribed on the worker with faster-whisper (optional
+  `transcription` extra, installed in the Docker image). The recording is deleted once
+  transcribed. Lines are attributed to "Speaker 1" (no speaker separation yet). The new meeting
+  page offers "Import a file". This is the fallback when the bot cannot join a call. See
+  `docs/file-import.md`.
 - Export to Word and PDF (#145, #146): `GET /meetings/{id}/minutes/export?format=md|docx|pdf`
   returns validated minutes as a file; a draft is refused with `409`. Missing owners and
   deadlines read "not specified". The meeting page offers Word and PDF next to Markdown.
@@ -73,6 +105,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A failed draft says what to fix (unknown or retired model, refused key, quota, no answer, cut-off
+  or invalid answer) instead of "Check the model service". The worker logs `generation_failed`
+  with the kind of failure, the provider's HTTP status and the model name, never any meeting
+  text. A 404 from the provider is now reported as an unknown model and not retried.
+- The E2E checklist no longer recommends `gemini-2.5-flash`, retired for new users; `docs/llm.md`
+  explains how to diagnose a failed draft and list the models a key can use.
+- Failed captures say why (#40): Vexa's `completion_reason` and `failure_stage` are read, logged
+  (codes only) and turned into an action: Meet refused the assistant (set Meeting access to
+  Trusted or Open), or nobody admitted it. The start form explains the Meeting access setting.
+- A capture start that fails ambiguously (timeout, network error, 5xx) now stops the bot Vexa may
+  have created, unless another live capture uses the same link. Refusals (4xx) stop nothing.
+- `BARAZA_VEXA_TIMEOUT_SECONDS` defaults to 60 instead of 15 (a cold Vexa took longer during the
+  first real test); the web interface waits up to 90 s for a capture to start.
 - Frontend design: shared styles are in CSS layers, so component colours apply again (pills, the
   validated panel, empty fields to fill in, field errors, the single focus ring).
 - Frontend trust: a meeting shows its date, length and speakers instead of an internal id, a

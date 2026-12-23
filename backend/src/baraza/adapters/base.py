@@ -9,6 +9,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel
 
+from baraza.core.capture_failures import FailureKind
 from baraza.core.transcript import Transcript
 
 
@@ -44,6 +45,16 @@ class CaptureAdapter(ABC):
     @abstractmethod
     async def start(self, meeting_url: str) -> str:
         """Start capturing and return a capture identifier."""
+
+    async def abandon(self, meeting_url: str) -> None:  # noqa: B027
+        """Best effort: stop a bot that ``start`` may have created before it failed.
+
+        Called only when the start failed ambiguously (timeout, server error). Must not raise.
+        """
+
+    def failure_kind(self, capture_id: str) -> FailureKind | None:
+        """Why the capture failed, once ``status`` has returned FAILED; None if unknown."""
+        return None
 
     @abstractmethod
     async def stop(self, capture_id: str) -> None: ...
