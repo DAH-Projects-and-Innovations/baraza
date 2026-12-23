@@ -14,13 +14,13 @@ from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
 from pydantic import ValidationError
 
 from baraza.adapters.base import CaptureStatus
 from baraza.api.captures import CaptureResponse, capture_response
+from baraza.api.meeting_access import require_creator
 from baraza.api.meetings import ActorDep, MeetingStoreDep, QueueDep, submit_transcript
-from baraza.api.segments import StoreDep
 from baraza.config import get_settings
 from baraza.core.meeting_record import Meeting
 from baraza.core.templates import TEMPLATES
@@ -62,13 +62,13 @@ async def save_upload(file: UploadFile, target: Path, limit: int) -> None:
         raise HTTPException(status_code=422, detail="The file is empty.")
 
 
-@router.post("", status_code=201)
+# Like starting a capture: readers cannot create meetings.
+@router.post("", status_code=201, dependencies=[Depends(require_creator)])
 async def import_file(
     file: UploadFile,
     title: Annotated[str, Form(min_length=1, max_length=200)],
     participants_informed: Annotated[bool, Form()],
     store: MeetingStoreDep,
-    segments: StoreDep,
     queue: QueueDep,
     actor: ActorDep,
     template: Annotated[str | None, Form()] = None,
@@ -122,7 +122,7 @@ async def import_file(
     if transcript is not None:
         await store.save(meeting)
         payload = transcript.model_dump(mode="json")
-        meeting = await submit_transcript(meeting, payload, store, segments, queue)
+        meeting = await submit_transcript(meeting, payload, store, queue)
         return capture_response(meeting)
 
     target = upload_path(meeting.capture_id, extension)
