@@ -14,6 +14,7 @@ and speak. Use a throwaway meeting and tell everyone it is a test.
 | Docker runs, 8 GB of free memory or more | `docker info` | |
 | `development` is up to date | `git pull` | |
 | A Google account that can create a Meet | | |
+| The meeting lets guests ask to join | In Meet, **Host controls → Meeting access**: Trusted or Open, not Restricted. With Restricted, Meet answers "You can't join this video call" and the bot never reaches the waiting room (report [0040](reports/0040-real-meet-capture-attempt.md)). Check by opening the link in a private window, signed out: you should see "Ask to join". | |
 
 ## 1. Configure
 
@@ -27,11 +28,13 @@ and speak. Use a throwaway meeting and tell everyone it is a test.
      - **Gemini** (fast, nothing to download). Put the key only in `.env`, never in a chat, an
        issue or a commit:
        `BARAZA_LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`,
-       `BARAZA_LLM_API_KEY=<your Gemini key>`, `BARAZA_LLM_MODEL=gemini-2.5-flash` (check the name
-       is still current in Google AI Studio), `BARAZA_LLM_STRUCTURED_OUTPUT=json_object`,
+       `BARAZA_LLM_API_KEY=<your Gemini key>`, `BARAZA_LLM_MODEL=gemini-3.5-flash-lite`,
+       `BARAZA_LLM_STRUCTURED_OUTPUT=json_object`,
        `BARAZA_LLM_IS_EXTERNAL=true`. The transcript then leaves your machine for Google: say it
        to the participants and keep the test conversation fictional. Check what Google does with
        the data on your plan (free tiers have different terms from paid ones).
+       Google retires model names: `gemini-2.5-flash` was refused to new users in December 2026.
+       See [llm.md](llm.md#when-the-draft-fails) to check a name before the test.
    - Optional emails: `BARAZA_SMTP_*` (see [notifications.md](notifications.md)). To only look at
      them, use `--profile mail` with Mailpit.
    - Change `POSTGRES_PASSWORD` and the three `VEXA_*` secrets.
@@ -52,7 +55,7 @@ and speak. Use a throwaway meeting and tell everyone it is a test.
 Create the first account, then sign in at `http://localhost:3000/login`:
 
 ```bash
-docker compose exec api python -m baraza.cli create-user --email you@example.org
+docker compose exec api python -m baraza.cli create-user --email you@example.org --name "Test organizer" --role editor
 ```
 (`--help` lists the options. See [authentication.md](authentication.md).)
 
@@ -66,7 +69,7 @@ docker compose exec api python -m baraza.cli create-user --email you@example.org
 1. Create a Meet and join as the participant (a second browser profile or a colleague).
 2. In Baraza open `http://localhost:3000/meetings/new`. Enter a title, the Meet link and a minutes
    template, tick the consent box, start. Note the bot name shown on the form.
-3. In the call, **admit** the participant named `Baraza – note taker`.
+3. In the call, **admit** the participant named `Baraza – note taker (transcribing)`, or the name configured in `BARAZA_VEXA_BOT_NAME`.
 4. Speak for two minutes with at least two voices. Say clearly:
    - one decision ("We agree to hold the review on 20 November"),
    - one action with a named owner and a deadline,
@@ -79,7 +82,7 @@ docker compose exec api python -m baraza.cli create-user --email you@example.org
 |---|---|---|
 | Consent required | Start is impossible without the consent box | |
 | Status is visible | The meeting page shows waiting for admission, then capturing | |
-| The bot is clearly named | The tile reads `Baraza – note taker`, it is visible to everyone | |
+| The bot is clearly named | The participant list shows the configured name, `Baraza – note taker (transcribing)` by default | |
 | The bot announces itself | The pinned Vexa cannot post in the Meet chat, so the organizer announces it. Check that the start form showed the bot name and the reminder to tell participants | |
 | Not admitted case | (optional) deny the bot once: Baraza shows a clear failure, nothing is recorded | |
 | Stop works | After Stop, the page moves to processing, then done | |

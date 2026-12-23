@@ -41,6 +41,22 @@ class BotResponse(BaseModel):
     status: BotState
     start_time: datetime | None = None
     end_time: datetime | None = None
+    # Why a bot ended, when Vexa says: at the top level or in its free-form ``data``.
+    completion_reason: str | None = None
+    failure_stage: str | None = None
+    data: dict[str, Any] | None = None
+
+    def failure_details(self) -> tuple[str | None, str | None]:
+        """``(completion_reason, failure_stage)``, from wherever Vexa put them."""
+        data = self.data or {}
+
+        def text(value: object) -> str | None:
+            return value if isinstance(value, str) and value else None
+
+        return (
+            self.completion_reason or text(data.get("completion_reason")),
+            self.failure_stage or text(data.get("failure_stage")),
+        )
 
 
 class StopResponse(BaseModel):
@@ -113,6 +129,11 @@ class VexaClient:
     async def get_bot(self, bot_id: str) -> BotResponse:
         response = await self._request("GET", f"meetings/{quote(bot_id, safe='')}")
         return BotResponse.model_validate(response.json())
+
+    async def send_chat(self, platform: Platform, native_id: str, text: str) -> None:
+        await self._request(
+            "POST", f"bots/{platform}/{quote(native_id, safe='')}/chat", json={"text": text}
+        )
 
     async def get_transcript(self, bot_id: str) -> TranscriptResponse:
         # By record id, so reusing a Meet link cannot retrieve a different occurrence.
