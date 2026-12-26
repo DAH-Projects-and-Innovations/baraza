@@ -1,0 +1,53 @@
+# PostgreSQL runs on the Windows host; the other services stay in Docker.
+# Supply BARAZA_NATIVE_DATABASE_URL and VEXA_NATIVE_DB_PASSWORD through a private env file.
+services:
+  postgres:
+    profiles: !override ["container-postgres"]
+
+  vexa-postgres:
+    profiles: !override ["container-postgres"]
+
+  migrate:
+    environment:
+      BARAZA_DATABASE_URL: ${BARAZA_NATIVE_DATABASE_URL:?Configure the native Baraza database URL}
+    depends_on: !reset {}
+
+  api:
+    environment:
+      BARAZA_DATABASE_URL: ${BARAZA_NATIVE_DATABASE_URL:?Configure the native Baraza database URL}
+    ports: !override
+      - "127.0.0.1:${BARAZA_NATIVE_API_PORT:-18000}:8000"
+    depends_on: !override
+      redis:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    environment:
+      BARAZA_DATABASE_URL: ${BARAZA_NATIVE_DATABASE_URL:?Configure the native Baraza database URL}
+    depends_on: !override
+      redis:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+
+  frontend:
+    build:
+      args:
+        NEXT_PUBLIC_API_URL: http://127.0.0.1:${BARAZA_NATIVE_API_PORT:-18000}
+    environment:
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:${BARAZA_NATIVE_API_PORT:-18000}
+    ports: !override
+      - "127.0.0.1:3000:3000"
+
+  vexa:
+    environment:
+      DB_HOST: host.docker.internal
+      DB_PORT: ${BARAZA_NATIVE_POSTGRES_PORT:-5432}
+      DB_NAME: ${VEXA_NATIVE_DB_NAME:-baraza_vexa_native}
+      DB_USER: ${VEXA_NATIVE_DB_USER:-baraza_vexa_native}
+      DB_PASSWORD: ${VEXA_NATIVE_DB_PASSWORD:?Configure the native Vexa database password}
+    depends_on: !override
+      vexa-whisper:
+        condition: service_healthy
