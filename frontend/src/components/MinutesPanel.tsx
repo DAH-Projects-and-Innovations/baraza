@@ -31,27 +31,60 @@ function formatDateTime(iso: string) {
   });
 }
 
+export type MeetingTab = "minutes" | "review" | "transcript";
+
+/** On a phone the three parts are tabs; on a wide screen the minutes stay and the side switches. */
+function MeetingTabs({ tab, onChange }: { tab: MeetingTab; onChange: (tab: MeetingTab) => void }) {
+  const item = (value: MeetingTab, label: string, extra: string) => (
+    <button
+      type="button"
+      aria-pressed={tab === value}
+      onClick={() => onChange(value)}
+      className={`min-h-10 flex-1 rounded-full px-4 text-sm font-semibold ${extra}`}
+    >
+      {label}
+    </button>
+  );
+  const on = (active: boolean) => (active ? "bg-brand text-white" : "text-secondary");
+  return (
+    <div role="group" aria-label="Meeting views" className="flex gap-1 rounded-full border border-line bg-surface p-1">
+      {item("minutes", "Minutes", `lg:hidden ${on(tab === "minutes")}`)}
+      {item(
+        "review",
+        "Review",
+        `${on(tab === "review")} ${tab === "minutes" ? "lg:bg-brand lg:text-white" : ""}`,
+      )}
+      {item("transcript", "Transcript", on(tab === "transcript"))}
+    </div>
+  );
+}
+
 export function MinutesPanel({
   meetingId,
   ready,
   title,
-  meta,
   simulated = false,
   reloadKey = 0,
   onValidatedChange,
+  tab,
+  onTabChange,
+  transcript,
 }: {
   meetingId: string;
   ready: boolean;
   /** Shown as the heading of the minutes. */
   title: string;
   /** One line under the heading: date, duration, people. */
-  meta: string;
   /** A simulated capture must never be presented as a Google Meet transcript. */
   simulated?: boolean;
   /** Changes when something outside the panel changed the minutes (a speaker was named). */
   reloadKey?: number;
   /** Tells the page whether the minutes are validated, so its header agrees. */
   onValidatedChange?: (validated: boolean) => void;
+  tab: MeetingTab;
+  onTabChange: (tab: MeetingTab) => void;
+  /** Shown beside the minutes, so a source can be read without losing the place. */
+  transcript: ReactNode;
 }) {
   const [doc, setDoc] = useState<MinutesDoc | null>(null);
   const [draft, setDraft] = useState<Minutes | null>(null);
@@ -189,7 +222,19 @@ export function MinutesPanel({
     onValidatedChange?.(validated);
   }, [validated, onValidatedChange]);
 
-  if (!ready) return null;
+  // A source was opened: once the transcript is on screen, bring the line into view.
+  const [source, setSource] = useState<{ index: number } | null>(null);
+  useEffect(() => {
+    if (source) window.location.replace(`#segment-${source.index}`);
+  }, [source]);
+
+  function openSource(index: number) {
+    onTabChange("transcript");
+    setSource({ index });
+  }
+
+  // No minutes to show (a failed generation, say): the transcript still is.
+  if (!ready) return <>{transcript}</>;
 
   const state = doc?.state;
   const editable = REVIEW_AVAILABLE && !!state && !validated;
@@ -223,14 +268,17 @@ export function MinutesPanel({
         </div>
       )}
 
-      {!shown || !state ? (
-        <p className="card p-6 text-[15px] text-muted">Generating the minutes…</p>
-      ) : (
-        <div className="flex flex-wrap items-start gap-8">
-          <article className="card flex min-w-0 flex-[3_1_480px] flex-col gap-8 p-6 shadow-[0_1px_2px_rgba(14,20,36,0.04)] sm:rounded-[28px] sm:p-12">
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]">
+        <div className="lg:hidden">
+          <MeetingTabs tab={tab} onChange={onTabChange} />
+        </div>
+        {!shown || !state ? (
+          <p className={`card p-6 text-[15px] text-muted lg:col-start-1 lg:row-start-1 lg:block ${tab === "minutes" ? "" : "hidden"}`}>
+            Generating the minutes…
+          </p>
+        ) : (
+          <article className={`card min-w-0 flex-col gap-8 p-6 shadow-[0_1px_2px_rgba(14,20,36,0.04)] sm:rounded-[28px] sm:p-10 lg:col-start-1 lg:row-start-1 lg:flex ${tab === "minutes" ? "flex" : "hidden"}`}>
             <header className="flex flex-col gap-2.5">
-              {meta && <span className="text-sm text-muted">{meta}</span>}
-              <h3 className="font-serif text-[40px] leading-[1.1] font-medium tracking-[-0.015em] sm:text-5xl">{title}</h3>
               <span className="flex flex-wrap gap-2">
                 {validated ? (
                   <span className="chip-validated">
@@ -248,7 +296,7 @@ export function MinutesPanel({
                 <textarea
                   aria-label="Summary"
                   rows={3}
-                  className={`${INPUT} font-serif text-xl leading-relaxed`}
+                  className={`${INPUT} min-h-28 font-serif text-xl leading-relaxed [field-sizing:content]`}
                   value={shown.summary}
                   onChange={(event) => patch((m) => ({ ...m, summary: event.target.value }))}
                 />
@@ -305,7 +353,7 @@ export function MinutesPanel({
                       ) : (
                         <span className="font-serif text-[22px] leading-snug">{d.text}</span>
                       )}
-                      <Sources source={d.source} />
+                      <Sources source={d.source} onOpen={openSource} />
                     </li>
                   ))}
                 </ul>
@@ -316,9 +364,9 @@ export function MinutesPanel({
               {shown.actions.length === 0 ? (
                 <Missing />
               ) : (
-                <ul className="flex flex-col gap-5">
+                <ul className="flex flex-col gap-3">
                   {shown.actions.map((a, i) => (
-                    <li key={i} className="flex flex-col gap-2">
+                    <li key={i} className="flex flex-col gap-2 rounded-2xl border border-line p-4">
                       {editable ? (
                         <>
                           <div className="flex gap-2">
@@ -366,18 +414,15 @@ export function MinutesPanel({
                           </div>
                         </>
                       ) : (
-                        <div className="flex items-start gap-3.5">
-                          <span aria-hidden="true" className="mt-3 h-2 w-2 flex-none rounded-full bg-brand" />
-                          <div className="flex flex-col gap-2">
-                            <p className="font-serif text-[21px] leading-snug">{a.text}</p>
-                            <span className="flex flex-wrap gap-2">
-                              <Pill value={a.owner} missing="Owner not specified" />
-                              <Pill value={a.due_date} missing="Deadline not specified" />
-                            </span>
-                          </div>
+                        <div className="flex flex-col gap-2.5">
+                          <p className="font-serif text-[21px] leading-snug">{a.text}</p>
+                          <span className="flex flex-wrap gap-2">
+                            <Pill value={a.owner} missing="Owner not specified" />
+                            <Pill value={a.due_date} missing="Deadline not specified" />
+                          </span>
                         </div>
                       )}
-                      <Sources source={a.source} />
+                      <Sources source={a.source} onOpen={openSource} />
                     </li>
                   ))}
                 </ul>
@@ -412,15 +457,22 @@ export function MinutesPanel({
                       ) : (
                         <span className="font-serif text-[21px] leading-snug">{p.text}</span>
                       )}
-                      <Sources source={p.source} />
+                      <Sources source={p.source} onOpen={openSource} />
                     </li>
                   ))}
                 </ul>
               )}
             </Block>
           </article>
+        )}
 
-          <aside className="flex min-w-65 max-w-full flex-[1_1_280px] flex-col gap-4 lg:max-w-90">
+        <div className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-4 lg:col-start-2 lg:row-start-1 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+          <div className="hidden lg:block">
+            <MeetingTabs tab={tab} onChange={onTabChange} />
+          </div>
+          <div className={tab === "transcript" ? "" : "hidden"}>{transcript}</div>
+          {shown && state && (
+          <aside className={`flex-col gap-4 ${tab === "review" ? "flex" : "hidden"} ${tab === "transcript" ? "" : "lg:flex"}`}>
             {validated ? (
               <div className="card flex flex-col gap-3 bg-brand-soft p-6">
                 <span className="font-display text-lg font-bold text-brand-ink">Validated and locked</span>
@@ -496,7 +548,9 @@ export function MinutesPanel({
                   ? "Fictional transcript from a simulated capture. No meeting was recorded."
                   : "Transcribed by the assistant from Google Meet."}
               </span>
-              <a href="#transcript-title" className="text-sm font-semibold text-brand">Read the full transcript</a>
+              <button type="button" onClick={() => onTabChange("transcript")} className="self-start text-sm font-semibold text-brand">
+                Read the full transcript
+              </button>
             </div>
 
             {revisions.length > 0 && (
@@ -514,8 +568,9 @@ export function MinutesPanel({
               </details>
             )}
           </aside>
+          )}
         </div>
-      )}
+      </div>
     </section>
   );
 }
@@ -566,13 +621,17 @@ function Pill({ value, missing }: { value: string | null; missing: string }) {
   return value ? <span className="chip-validated">{value}</span> : <span className="chip-missing">{missing}</span>;
 }
 
-function Sources({ source }: { source: SourceRef }) {
+function Sources({ source, onOpen }: { source: SourceRef; onOpen: (index: number) => void }) {
   return (
     <span className="text-[13px] font-semibold text-brand">
       {[...new Set(source.segment_indices)].map((index) => (
         <a
           key={index}
           href={`#segment-${index}`}
+          onClick={(event) => {
+            event.preventDefault();
+            onOpen(index);
+          }}
           className="mr-1 underline"
           aria-label={`Read transcript segment ${index + 1}`}
         >
