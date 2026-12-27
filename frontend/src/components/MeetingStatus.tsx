@@ -7,7 +7,7 @@ import { ApiError, errorMessage } from "@/lib/api/client";
 import type { CaptureStatus, CaptureStatusResponse } from "@/lib/api/types";
 import { getTranscript } from "@/lib/api/meetings";
 import { meetingMeta } from "@/lib/minutes";
-import { MinutesPanel } from "./MinutesPanel";
+import { MinutesPanel, type MeetingTab } from "./MinutesPanel";
 import { StatusBadge } from "./StatusBadge";
 import { TranscriptPanel } from "./TranscriptPanel";
 
@@ -27,6 +27,7 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
   const [validated, setValidated] = useState(false);
   const [botName, setBotName] = useState<string | null>(null);
   const [meta, setMeta] = useState("");
+  const [tab, setTab] = useState<MeetingTab>("minutes");
 
   const isFinal = missing || (status !== null && FINAL.includes(status));
   const meetingId = details?.meeting_id ?? captureId;
@@ -133,13 +134,18 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M15 6l-6 6 6 6" />
           </svg>
-          Meetings
+          All meetings
         </Link>
         <div className="flex items-center gap-3">
           {validated ? (
             <span role="status" className="rounded-full bg-brand-soft px-3 py-1 text-[13px] font-semibold text-brand-ink">Validated</span>
           ) : (
             <StatusBadge status={status} imported={details?.imported ?? false} />
+          )}
+          {validated && (
+            <button type="button" onClick={() => setTab("review")} className="btn btn-secondary min-h-10 px-4 text-sm">
+              Share
+            </button>
           )}
           {canStop && (
             <button type="button" onClick={onStop} disabled={stopping} className="btn btn-secondary min-h-10 border-accent px-4 text-sm text-accent-ink">
@@ -148,9 +154,16 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
           )}
         </div>
       </div>
-      {live && (
-        <h1 className="font-serif text-4xl leading-tight font-medium">{title}</h1>
-      )}
+      <header className="flex flex-col gap-3">
+        <h1 className="font-serif text-4xl leading-tight font-medium tracking-[-0.015em] sm:text-5xl">{title}</h1>
+        {meta && (
+          <ul aria-label="Meeting details" className="flex flex-wrap gap-2">
+            {meta.split(" · ").map((part) => (
+              <li key={part} className="chip-neutral">{part}</li>
+            ))}
+          </ul>
+        )}
+      </header>
       {details?.simulated && (
         <p className="rounded-xl border border-accent-line bg-accent-soft p-3 text-sm text-accent-ink">
           Simulated capture: no bot joins Meet. The transcript is fictional.
@@ -183,22 +196,23 @@ export function MeetingStatus({ captureId }: { captureId: string }) {
           onSpeakerRenamed={() => setMinutesReload((n) => n + 1)}
         />
       ) : (
-        <>
-          <MinutesPanel
-            meetingId={meetingId}
-            ready={status === "processing" || status === "done"}
-            title={title}
-            meta={meta}
-            simulated={details?.simulated ?? false}
-            reloadKey={minutesReload}
-            onValidatedChange={setValidated}
-          />
-          <TranscriptPanel
-            meetingId={meetingId}
-            live={false}
-            onSpeakerRenamed={() => setMinutesReload((n) => n + 1)}
-          />
-        </>
+        <MinutesPanel
+          meetingId={meetingId}
+          ready={status === "processing" || status === "done"}
+          title={title}
+          simulated={details?.simulated ?? false}
+          reloadKey={minutesReload}
+          onValidatedChange={setValidated}
+          tab={tab}
+          onTabChange={setTab}
+          transcript={
+            <TranscriptPanel
+              meetingId={meetingId}
+              live={false}
+              onSpeakerRenamed={() => setMinutesReload((n) => n + 1)}
+            />
+          }
+        />
       )}
     </div>
   );
