@@ -370,3 +370,27 @@ async def test_bad_transcript_does_not_finish_or_ingest(client, tmp_path):
     assert len(await captures.captures()) == 1
     assert await segments.list("bad") == []
     await engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("start_time", "expected"),
+    [("2026-10-28T10:00:00Z", [(57.0, 63.0), (70.0, 71.0)]), (None, [(0.0, 6.0), (13.0, 14.0)])],
+)
+def test_absolute_segment_times_become_offsets(
+    start_time: str | None, expected: list[tuple[float, float]]
+) -> None:
+    origin = 1_793_181_600  # 2026-10-28T10:00:00Z
+    payload = TranscriptResponse.model_validate(
+        {
+            "id": 1,
+            "platform": "google_meet",
+            "native_meeting_id": "abc-defg-hij",
+            "status": "completed",
+            "start_time": start_time,
+            "segments": [
+                {"segment_id": "a", "start": origin + 57, "end": origin + 63, "text": "One"},
+                {"segment_id": "b", "start": origin + 70, "end": origin + 71, "text": "Two"},
+            ],
+        }
+    )
+    assert [(s.start, s.end) for s in map_segments(payload, "1")] == expected

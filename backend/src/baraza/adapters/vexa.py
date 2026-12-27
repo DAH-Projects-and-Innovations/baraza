@@ -27,11 +27,23 @@ STATUS_MAP: dict[BotState, CaptureStatus] = {
 }
 
 
+# Some Vexa builds date segments in Unix time rather than from the start of the meeting.
+_EPOCH_SECONDS = 1_000_000_000
+
+
 def map_segments(payload: TranscriptResponse, meeting_id: str) -> list[TranscriptSegment]:
     # Avoid generated labels colliding with an explicit display name.
     used = {s.speaker.strip() for s in payload.segments if s.speaker and s.speaker.strip()}
     unknown: dict[str, str] = {}
     result = []
+    origin = 0.0
+    absolute = [s.start for s in payload.segments if s.start >= _EPOCH_SECONDS]
+    if absolute:
+        origin = payload.start_time.timestamp() if payload.start_time else min(absolute)
+
+    def elapsed(value: float) -> float:
+        return max(0.0, value - origin) if value >= _EPOCH_SECONDS else value
+
     for segment in sorted(payload.segments, key=lambda s: (s.start, s.end, s.segment_id)):
         speaker = (segment.speaker or "").strip()
         if not speaker:
@@ -49,8 +61,8 @@ def map_segments(payload: TranscriptResponse, meeting_id: str) -> list[Transcrip
                 segment_id=segment.segment_id,
                 speaker=speaker,
                 speaker_id=segment.speaker_id,
-                start=segment.start,
-                end=segment.end,
+                start=elapsed(segment.start),
+                end=elapsed(segment.end),
                 text=segment.text,
                 language=segment.language,
                 is_final=segment.completed,
