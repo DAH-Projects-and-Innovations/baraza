@@ -27,7 +27,7 @@ baraza = "baraza.main:run"
 
 [project.optional-dependencies]
 transcription = [
-    "av>=11,<19",
+    "av>=19.1.0,<20",
     "faster-whisper>=1.2.1",
 ]
 
